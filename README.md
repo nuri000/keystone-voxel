@@ -1,18 +1,11 @@
 # SOLPRISM
-
 ![make.fun · make-minecraft-01](https://make.fun/bounty/make-minecraft-01?utm_source=github&utm_medium=readme&utm_campaign=make-minecraft-01)
 ![rank](https://make.fun/bounty/make-minecraft-01/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=make-minecraft-01)
 ![reward](https://make.fun/bounty/make-minecraft-01/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=make-minecraft-01)
 
 **A twilight voxel sandbox where light is a building material.**
 
-![make.fun · make-minecraft-01](https://make.fun/bounty/make-minecraft-01?utm_source=github&utm_medium=readme&utm_campaign=make-minecraft-01)
-![rank](https://make.fun/bounty/make-minecraft-01/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=make-minecraft-01)
-![reward](https://make.fun/bounty/make-minecraft-01/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=make-minecraft-01)
-
 Bounty page: <https://make.fun/bounty/make-minecraft-01>
-
-![SOLPRISM title screen](screenshots/01-title.png)
 
 ## The twist
 
@@ -31,10 +24,10 @@ optics, and turn the canyon into one optical machine. If the eclipse wins, the r
 
 | | |
 |---|---|
-| ![The cyan hard-light bridge over the canyon](screenshots/02-canyon-bridge.png) | ![A prism splitting light in the carved basalt cavern](screenshots/03-cavern-prism.png) |
-| **The bridge** — a powered resonator spans the chasm in luminous cyan. | **The split** — a grounded prism throws gold, cyan and violet across the shrine. |
-| ![The engineered Sky Beacon with all three spectrum rays locked in](screenshots/04-beacon-tower.png) | |
-| **The beacon** — every relay stands on its pier, all three colours lock in, and the optical overlay reads the network. | |
+| ![The SOLPRISM title screen](screenshots/01-title.png) | ![The cyan hard-light bridge over the canyon](screenshots/02-canyon-bridge.png) |
+| **The title** — click in and the eclipse countdown starts. | **The bridge** — a powered resonator spans the chasm in luminous cyan. |
+| ![A prism splitting light in the carved basalt cavern](screenshots/03-cavern-prism.png) | ![The engineered Sky Beacon with all three spectrum rays locked in](screenshots/04-beacon-tower.png) |
+| **The split** — a grounded prism throws gold, cyan and violet across the shrine. | **The beacon** — every relay stands on its pier, all three colours lock in, and the optical overlay reads the network. |
 
 ## Play
 
