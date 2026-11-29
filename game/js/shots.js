@@ -34,8 +34,10 @@ function aim(pos, target) {
 
 function stageTitle(world, scene) {
   scene.mode = 'title';
+  // The spawn column keeps both canyon walls symmetrical, so the two sun pillars frame the
+  // wordmark while the beacon's crown glow stays behind the title scrim.
   const pos = [64.5, 50.4, 92];
-  const target = [64.5, 43, 52];
+  const target = [64.5, 43.0, 52];
   scene.camera = { pos, fov: 1.3, ...aim(pos, target) };
 }
 
@@ -61,17 +63,16 @@ function stageCavern(world, scene) {
   for (let x = 63; x <= 69; x++) for (let z = 95; z <= 101; z++) {
     if ((Math.abs(x - 66) + Math.abs(z - 98)) <= 2) put(world, x, y0 + 1, z, ((x + z) % 3 === 0) ? SUNSTONE : CRYSTAL);
   }
-  for (let k = 0; k < 4; k++) put(world, 66, y0 + 2 + k, 98, k === 3 ? SUNSTONE : CRYSTAL);
-  for (const [x, z, h] of [[60, 91, 6], [71, 91, 4], [57, 104, 3], [74, 104, 5]]) {
+  put(world, 66, y0 + 2, 98, SUNSTONE);
+  for (const [x, z, h] of [[60, 91, 3], [71, 91, 2], [58, 105, 2], [73, 105, 2]]) {
     for (let k = 0; k < h; k++) put(world, x, y0 + 1 + k, z, k === h - 1 ? SUNSTONE : CRYSTAL);
-    if (h > 4) put(world, x + 1, y0 + 3, z, CRYSTAL);
   }
   // A still pool catches the cyan ray, with a low crystal rim.
   for (let z = 94; z <= 99; z++) for (let x = 71; x <= 76; x++) put(world, x, y0 + 1, z, WATER);
   for (const [x, z] of [[70, 93], [77, 96], [70, 100], [73, 92]]) put(world, x, y0 + 1, z, CRYSTAL);
   scene.selected = 5;
-  const pos = [64.5, 25.4, 106], target = [66, 26.6, 96];
-  scene.camera = { pos, fov: 1.38, ...aim(pos, target) };
+  const pos = [64.5, 27.4, 106.4], target = [66, 28.7, 97];
+  scene.camera = { pos, fov: 1.44, ...aim(pos, target) };
 }
 
 function stageBridge(world, scene) {
@@ -97,8 +98,8 @@ function stageBridge(world, scene) {
   }
   for (const x of [61, 67]) for (let y = 52; y <= 54; y++) put(world, x, y, 84, BEACONSTONE);
   scene.selected = 7;
-  const pos = [88, 60, 75], target = [64, 51.5, 75];
-  scene.camera = { pos, fov: 1.18, ...aim(pos, target) };
+  const pos = [81, 58.5, 82], target = [64, 52.4, 74];
+  scene.camera = { pos, fov: 1.26, ...aim(pos, target) };
 }
 
 function stageBeacon(world, scene) {

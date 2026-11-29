@@ -2,11 +2,11 @@
 // volumetric additive beams, hard-light bridges, optical gizmos, particles and a bloom/tonemap post
 // chain. All art is procedural; the only texture is the atlas blocks.js paints in code.
 
-import { WORLD, CHUNK, CHUNKS, BLOCKS, MIRROR, PRISM, LENS, RESONATOR, BEACONSTONE, SPECTRUM } from './config.js';
+import { WORLD, CHUNK, CHUNKS, BLOCKS, MIRROR, PRISM, LENS, RESONATOR, HARDLIGHT, SPECTRUM, tileUV } from './config.js';
 import { createAtlas } from './blocks.js';
 import { buildChunkMesh } from './mesher.js';
-import { MIRROR_NORMALS } from './optics.js';
-import { viewProjection, invert, frustumPlanes, boxInFrustum } from './math.js';
+import { MIRROR_NORMALS, prismOutputs, resonatorFacing, reflect } from './optics.js';
+import { viewProjection, invert, frustumPlanes, boxInFrustum, directionFromAngles } from './math.js';
 
 const VIEW_RADIUS = 5;
 const TERRAIN_STRIDE = 14;
@@ -42,6 +42,8 @@ export function createRenderer(canvas) {
   let glowTris = null;
   let glowLines = null;
   let hardlightData = null;
+  let hardlightLines = null;
+  const viewmodel = makeViewmodel();
   let scene = null;
   let width = 1, height = 1, dpr = 1;
   let lastNetwork = null;
@@ -110,7 +112,7 @@ export function createRenderer(canvas) {
     lastNetwork = network;
     lastWorld = world;
     disposeDyn(beamData.halo); disposeDyn(beamData.glow); disposeDyn(beamData.core); disposeDyn(beamData.motes);
-    disposeDyn(glowTris); disposeDyn(glowLines); disposeDyn(hardlightData);
+    disposeDyn(glowTris); disposeDyn(glowLines); disposeDyn(hardlightData); disposeDyn(hardlightLines);
     const halo = [], glow = [], core = [], idx = [], motes = [];
     for (const beam of network.beams) {
       addBeamQuads(halo, idx, beam, beam.sky ? 6.0 : 6.2, beam.sky ? 0.12 : 0.15);
@@ -146,9 +148,10 @@ export function createRenderer(canvas) {
     glowTris = makeIndexed(gt, gi, 7);
     glowLines = makeArray(gls, 7);
 
-    const hv = [], hi = [];
-    for (const bridge of network.bridges) addBridgeBoxes(hv, hi, bridge);
+    const hv = [], hi = [], hl = [];
+    for (const bridge of network.bridges) addBridgeBoxes(hv, hi, hl, bridge);
     hardlightData = makeIndexed(hv, hi, 7);
+    hardlightLines = makeArray(hl, 7);
   }
 
   function disposeDyn(d) {
@@ -188,18 +191,32 @@ export function createRenderer(canvas) {
   function addGizmo(gt, gi, gls, x, y, z, id, rot) {
     const cx = x + 0.5, cy = y + 0.5, cz = z + 0.5;
     if (id === MIRROR) {
-      const n = MIRROR_NORMALS[rot % 12];
+      const nRaw = MIRROR_NORMALS[rot % 12];
+      const nl = Math.hypot(...nRaw) || 1;
+      const n = nRaw.map((k) => k / nl);
       let u = Math.abs(n[1]) > 0.5 ? [1, 0, 0] : [0, 1, 0];
       let v = [n[1] * u[2] - n[2] * u[1], n[2] * u[0] - n[0] * u[2], n[0] * u[1] - n[1] * u[0]];
       const ul = Math.hypot(...u) || 1, vl = Math.hypot(...v) || 1;
       u = u.map((k) => k / ul); v = v.map((k) => k / vl);
-      const s = 0.6;
-      const p = (su, sv) => [cx + u[0] * su * s + v[0] * sv * s, cy + u[1] * su * s + v[1] * sv * s, cz + u[2] * su * s + v[2] * sv * s];
-      const a = p(-1, -1), b = p(1, -1), c = p(1, 1), d = p(-1, 1);
-      tri(gt, gi, a, b, c, [0.55, 0.95, 1.0], 0.5);
-      tri(gt, gi, a, c, d, [0.35, 0.8, 1.0], 0.4);
+      const p = (su, sv, s) => [
+        cx + u[0] * su * s + v[0] * sv * s + n[0] * 0.01,
+        cy + u[1] * su * s + v[1] * sv * s + n[1] * 0.01,
+        cz + u[2] * su * s + v[2] * sv * s + n[2] * 0.01,
+      ];
+      // A beveled mirror sheet: a wide cool pane, an inset bright crystal core, and a silver seam.
+      const a = p(-1, -1, 0.62), b = p(1, -1, 0.62), c = p(1, 1, 0.62), d = p(-1, 1, 0.62);
+      tri(gt, gi, a, b, c, [0.5, 0.94, 1.0], 0.42);
+      tri(gt, gi, a, c, d, [0.3, 0.76, 1.0], 0.34);
       line(gls, a, b, [0.9, 1, 1], 0.9); line(gls, b, c, [0.9, 1, 1], 0.9);
       line(gls, c, d, [0.9, 1, 1], 0.9); line(gls, d, a, [0.9, 1, 1], 0.9);
+      const ia = p(-1, -1, 0.44), ib = p(1, -1, 0.44), ic = p(1, 1, 0.44), id2 = p(-1, 1, 0.44);
+      tri(gt, gi, ia, ib, ic, [0.92, 1.0, 1.0], 0.62);
+      tri(gt, gi, ia, ic, id2, [0.62, 0.95, 1.0], 0.5);
+      const seam = p(0, 0, 0.66);
+      const arrow = [cx + n[0] * 0.6, cy + n[1] * 0.6, cz + n[2] * 0.6];
+      line(gls, seam, arrow, [1, 0.95, 0.8], 0.95);
+      line(gls, arrow, [arrow[0] - n[0] * 0.14 + u[0] * 0.09, arrow[1] - n[1] * 0.14 + u[1] * 0.09, arrow[2] - n[2] * 0.14 + u[2] * 0.09], [1, 0.95, 0.8], 0.95);
+      line(gls, arrow, [arrow[0] - n[0] * 0.14 - u[0] * 0.09, arrow[1] - n[1] * 0.14 - u[1] * 0.09, arrow[2] - n[2] * 0.14 - u[2] * 0.09], [1, 0.95, 0.8], 0.95);
     } else if (id === PRISM) {
       const cols = [[0.3, 0.95, 1.0], [1.0, 0.55, 0.2], [0.8, 0.45, 1.0]];
       const top = [cx, cy + 0.68, cz], bottom = [cx, cy - 0.68, cz];
@@ -209,10 +226,21 @@ export function createRenderer(canvas) {
         ring.push([cx + Math.cos(a) * 0.5, cy, cz + Math.sin(a) * 0.5]);
       }
       for (let i = 0; i < 4; i++) {
-        tri(gt, gi, top, ring[i], ring[(i + 1) % 4], cols[i % 3], 0.42);
-        tri(gt, gi, bottom, ring[i], ring[(i + 1) % 4], cols[(i + 1) % 3], 0.34);
+        tri(gt, gi, top, ring[i], ring[(i + 1) % 4], cols[i % 3], 0.5);
+        tri(gt, gi, bottom, ring[i], ring[(i + 1) % 4], cols[(i + 1) % 3], 0.4);
       }
-      for (const [i, c] of cols.entries()) line(gls, top, ring[(i + 1) % 4], c, 0.8);
+      for (let i = 0; i < 4; i++) {
+        line(gls, top, ring[i], [0.82, 0.95, 1.0], 0.55);
+        line(gls, bottom, ring[i], [0.82, 0.95, 1.0], 0.5);
+        line(gls, top, ring[(i + 1) % 4], cols[i % 3], 0.85);
+      }
+      // A hot inner core: a smaller bipyramid inside the outer facets.
+      const itop = [cx, cy + 0.36, cz], ibot = [cx, cy - 0.36, cz];
+      const iring = ring.map((p) => [cx + (p[0] - cx) * 0.52, cy, cz + (p[2] - cz) * 0.52]);
+      for (let i = 0; i < 4; i++) {
+        tri(gt, gi, itop, iring[i], iring[(i + 1) % 4], [0.96, 0.98, 1.0], 0.9);
+        tri(gt, gi, ibot, iring[i], iring[(i + 1) % 4], [1.0, 0.8, 0.95], 0.7);
+      }
     } else if (id === LENS) {
       for (const plane of [0, 1]) {
         for (let i = 0; i < 24; i++) {
@@ -256,7 +284,7 @@ export function createRenderer(canvas) {
     if (active) tri(gt, gi, [cx, cy + size, cz], [cx - size, cy, cz], [cx + size, cy, cz], col, 0.55);
   }
 
-  function addBridgeBoxes(out, idx, bridge) {
+  function addBridgeBoxes(out, idx, lines, bridge) {
     const col = SPECTRUM[bridge.color].rgb;
     for (const [x, y, z] of bridge.cells) {
       const s = 0.5;
@@ -264,11 +292,237 @@ export function createRenderer(canvas) {
       for (const face of CUBE_FACES) {
         const base = out.length / 7;
         for (const [ox, oy, oz] of face.corners) {
-          out.push(c[0] + ox * s, c[1] + oy * s, c[2] + oz * s, col[0], col[1], col[2], 0.62);
+          out.push(c[0] + ox * s, c[1] + oy * s, c[2] + oz * s, col[0], col[1], col[2], 0.72);
         }
         idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
       }
+      // A bright per-cell energy grid so the walkway reads as constructed light, not glass.
+      const top = y + 1.004;
+      const e = 0.5;
+      const corners = [
+        [x + 0.5 - e, top, z + 0.5 - e], [x + 0.5 + e, top, z + 0.5 - e],
+        [x + 0.5 + e, top, z + 0.5 + e], [x + 0.5 - e, top, z + 0.5 + e],
+      ];
+      for (let i = 0; i < 4; i++) line(lines, corners[i], corners[(i + 1) % 4], col, 0.72);
+      line(lines, [c[0] - e, top, c[2]], [c[0] + e, top, c[2]], [1, 1, 1], 0.5);
+      line(lines, [c[0], top, c[2] - e], [c[0], top, c[2] + e], [1, 1, 1], 0.5);
+      for (const [ox, oz] of [[-e, -e], [e, -e], [e, e], [-e, e]]) {
+        line(lines, [c[0] + ox, y + 0.06, c[2] + oz], [c[0] + ox, top, c[2] + oz], col, 0.42);
+      }
     }
+  }
+
+  function addTargetOverlay(tris, triIdx, lines, target, camera) {
+    const hit = target.hit;
+    const gold = [1, 0.8, 0.38];
+    // 1. A crisp, face-hugging highlight on the voxel under the crosshair.
+    if (hit && (hit.nx || hit.ny || hit.nz)) {
+      const n = [hit.nx, hit.ny, hit.nz];
+      const a = Math.abs(n[0]) ? [0, 1, 0] : [1, 0, 0];
+      const b = Math.abs(n[2]) ? [0, 1, 0] : [0, 0, 1];
+      const c = [hit.x + 0.5 + n[0] * 0.503, hit.y + 0.5 + n[1] * 0.503, hit.z + 0.5 + n[2] * 0.503];
+      const corner = (sa, sb) => [
+        c[0] + a[0] * sa * 0.502 + b[0] * sb * 0.502,
+        c[1] + a[1] * sa * 0.502 + b[1] * sb * 0.502,
+        c[2] + a[2] * sa * 0.502 + b[2] * sb * 0.502,
+      ];
+      const q = [corner(-1, -1), corner(1, -1), corner(1, 1), corner(-1, 1)];
+      tri(tris, triIdx, q[0], q[1], q[2], gold, 0.24);
+      tri(tris, triIdx, q[0], q[2], q[3], gold, 0.16);
+      const border = (scale, color, alpha) => {
+        const r = [corner(-scale * 2, -scale * 2), corner(scale * 2, -scale * 2), corner(scale * 2, scale * 2), corner(-scale * 2, scale * 2)];
+        for (let i = 0; i < 4; i++) line(lines, r[i], r[(i + 1) % 4], color, alpha);
+      };
+      border(0.534, [0, 0, 0], 0.5);
+      for (const scale of [0.502, 0.478, 0.454]) border(scale, gold, 0.95);
+      // A dark under-shell plus bright cages keeps the targeted voxel legible on any ground.
+      for (const e of [0.03, 0.042]) outlineCube(lines, hit.x, hit.y, hit.z, e, [0, 0, 0], 0.42);
+      for (const e of [0.004, 0.018]) outlineCube(lines, hit.x, hit.y, hit.z, e, gold, 0.5);
+    }
+
+    // 2. Placement ghost: a dim solid volume with bright edges, plus direction arrows for optics.
+    const place = target;
+    if (!place || place.x === undefined) return;
+    const col = place.valid ? (PLACE_TINTS[place.id] ?? [1, 0.86, 0.5]) : [1, 0.26, 0.2];
+    const gx = place.x + 0.5, gy = place.y + 0.5, gz = place.z + 0.5;
+    const s = 0.5;
+    for (const face of CUBE_FACES) {
+      const b = tris.length / 7;
+      for (const [ox, oy, oz] of face.corners) {
+        tris.push(gx + ox * s, gy + oy * s, gz + oz * s, col[0], col[1], col[2], place.valid ? 0.16 : 0.2);
+      }
+      triIdx.push(b, b + 1, b + 2, b, b + 2, b + 3);
+    }
+    for (const e of [0.03, 0.042]) outlineCube(lines, place.x, place.y, place.z, e, [0, 0, 0], 0.42);
+    for (const e of [0.004, 0.014, 0.026]) outlineCube(lines, place.x, place.y, place.z, e, col, place.valid ? 0.95 : 1.0);
+    if (!place.valid) return;
+
+    const view = directionFromAngles(camera.yaw, camera.pitch);
+    const arrows = [];
+    if (place.id === MIRROR) {
+      const nRaw = MIRROR_NORMALS[place.rot % 12];
+      const nl = Math.hypot(...nRaw) || 1;
+      const n = nRaw.map((k) => k / nl);
+      // Show where the falling sun would bounce: the arrow stays above ground where players can read it.
+      arrows.push({ dir: reflect([0, -1, 0], place.rot), color: [1, 0.94, 0.7], len: 1.02 });
+      let u = Math.abs(n[1]) > 0.5 ? [1, 0, 0] : [0, 1, 0];
+      const ul = Math.hypot(...u) || 1;
+      u = u.map((k) => k / ul);
+      const v = [n[1] * u[2] - n[2] * u[1], n[2] * u[0] - n[0] * u[2], n[0] * u[1] - n[1] * u[0]];
+      const planePt = (su, sv) => [gx + u[0] * su * 0.5 + v[0] * sv * 0.5, gy + u[1] * su * 0.5 + v[1] * sv * 0.5, gz + u[2] * su * 0.5 + v[2] * sv * 0.5];
+      for (const [su, sv] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+        line(lines, planePt(su, sv), planePt(-su, -sv), [0.85, 0.98, 1.0], 0.45);
+      }
+    } else if (place.id === PRISM) {
+      const snap = view.map((v) => (Math.abs(v) > 0.5 ? Math.sign(v) : 0));
+      if (!snap[0] && !snap[1] && !snap[2]) snap[2] = 1;
+      for (const out of prismOutputs(snap, place.rot)) {
+        arrows.push({ dir: out.dir, color: SPECTRUM[out.color].rgb, len: 0.92 });
+      }
+    } else if (place.id === RESONATOR) {
+      arrows.push({ dir: resonatorFacing(place.rot), color: [1, 0.55, 0.9], len: 0.95 });
+    } else if (place.id === LENS) {
+      arrows.push({ dir: view, color: [0.55, 1.0, 0.88], len: 0.8 });
+    }
+    for (const a of arrows) addArrow(lines, [gx, gy, gz], a.dir, a.len, a.color);
+  }
+
+  function outlineCube(lines, x, y, z, e, color, alpha) {
+    const p = [
+      [x - e, y - e, z - e], [x + 1 + e, y - e, z - e],
+      [x + 1 + e, y - e, z + 1 + e], [x - e, y - e, z + 1 + e],
+      [x - e, y + 1 + e, z - e], [x + 1 + e, y + 1 + e, z - e],
+      [x + 1 + e, y + 1 + e, z + 1 + e], [x - e, y + 1 + e, z + 1 + e],
+    ];
+    for (const [i, j] of CUBE_EDGES) line(lines, p[i], p[j], color, alpha);
+  }
+
+  function addArrow(lines, from, dir, length, color) {
+    const l = Math.hypot(dir[0], dir[1], dir[2]) || 1;
+    const d = [dir[0] / l, dir[1] / l, dir[2] / l];
+    const end = [from[0] + d[0] * length, from[1] + d[1] * length, from[2] + d[2] * length];
+    line(lines, from, end, color, 1);
+    let side = Math.abs(d[1]) > 0.7 ? [1, 0, 0] : [0, 1, 0];
+    const sl = Math.hypot(...side) || 1;
+    side = side.map((k) => k / sl);
+    const other = [d[1] * side[2] - d[2] * side[1], d[2] * side[0] - d[0] * side[2], d[0] * side[1] - d[1] * side[0]];
+    const back = 0.15, spread = 0.09;
+    line(lines, end, [end[0] - d[0] * back + side[0] * spread, end[1] - d[1] * back + side[1] * spread, end[2] - d[2] * back + side[2] * spread], color, 1);
+    line(lines, end, [end[0] - d[0] * back + other[0] * spread, end[1] - d[1] * back + other[1] * spread, end[2] - d[2] * back + other[2] * spread], color, 1);
+  }
+
+  function makeViewmodel() {
+    const vao = gl.createVertexArray();
+    gl.bindVertexArray(vao);
+    const vbo = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+    gl.bufferData(gl.ARRAY_BUFFER, 24 * 14 * 4, gl.DYNAMIC_DRAW);
+    const bytes = 14 * 4;
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, bytes, 0);
+    gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, bytes, 12);
+    gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 2, gl.FLOAT, false, bytes, 24);
+    gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 1, gl.FLOAT, false, bytes, 32);
+    gl.enableVertexAttribArray(4); gl.vertexAttribPointer(4, 3, gl.FLOAT, false, bytes, 36);
+    gl.enableVertexAttribArray(5); gl.vertexAttribPointer(5, 1, gl.FLOAT, false, bytes, 48);
+    gl.enableVertexAttribArray(6); gl.vertexAttribPointer(6, 1, gl.FLOAT, false, bytes, 52);
+    const ibo = gl.createBuffer();
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
+    const idx = new Uint32Array(36);
+    for (let f = 0; f < 6; f++) {
+      const b = f * 4;
+      idx.set([b, b + 1, b + 2, b, b + 2, b + 3], f * 6);
+    }
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idx, gl.STATIC_DRAW);
+    gl.bindVertexArray(null);
+    return { vao, vbo, data: new Float32Array(24 * 14) };
+  }
+
+  function drawViewmodel(held, camera, viewProj, eclipse) {
+    const def = BLOCKS[held.id];
+    if (!def) return;
+    const f = directionFromAngles(camera.yaw, camera.pitch);
+    let r = [-Math.cos(camera.yaw), 0, Math.sin(camera.yaw)];
+    const rl = Math.hypot(...r) || 1;
+    r = r.map((k) => k / rl);
+    const u = [r[1] * f[2] - r[2] * f[1], r[2] * f[0] - r[0] * f[2], r[0] * f[1] - r[1] * f[0]];
+    const ul = Math.hypot(...u) || 1;
+    const up = u.map((k) => k / ul);
+    // Hold the block at a three-quarter angle so three shaded faces read, not one flat square.
+    const yaw = 0.52, pitch = 0.24;
+    const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
+    const ax = [r[0] * cy - f[0] * sy, r[1] * cy - f[1] * sy, r[2] * cy - f[2] * sy];
+    const z0 = [r[0] * sy + f[0] * cy, r[1] * sy + f[1] * cy, r[2] * sy + f[2] * cy];
+    const ay = [up[0] * cp - z0[0] * sp, up[1] * cp - z0[1] * sp, up[2] * cp - z0[2] * sp];
+    const az = [up[0] * sp + z0[0] * cp, up[1] * sp + z0[1] * cp, up[2] * sp + z0[2] * cp];
+    const swing = held.swing ?? 0;
+    const angle = Math.sin(swing * Math.PI) * 0.9;
+    const bob = Math.sin(held.bobPhase ?? 0) * 0.012 + (held.sprint ? 0.006 : 0);
+    const drop = Math.sin(swing * Math.PI) * 0.1;
+    const base = [
+      camera.pos[0] + f[0] * 0.62 + r[0] * 0.325 - up[0] * (0.215 - bob) - up[0] * drop,
+      camera.pos[1] + f[1] * 0.62 + r[1] * 0.325 - up[1] * (0.215 - bob) - up[1] * drop,
+      camera.pos[2] + f[2] * 0.62 + r[2] * 0.325 - up[2] * (0.215 - bob) - up[2] * drop,
+    ];
+    const ca = Math.cos(angle), sa = Math.sin(angle);
+    const scale = 0.072;
+    const data = viewmodel.data;
+    data.fill(0);
+    const glow = def.glow ?? null;
+    const light = glow ? [glow[0] * 0.62, glow[1] * 0.62, glow[2] * 0.62] : [0.32, 0.29, 0.35];
+    for (let fi = 0; fi < 6; fi++) {
+      const tile = fi === 4 ? def.faces[0] : fi === 5 ? def.faces[2] : def.faces[1];
+      const fn = FACE_NORMALS[fi];
+      const rn0 = fn[1] * ca - fn[2] * sa;
+      const rz0 = fn[1] * sa + fn[2] * ca;
+      const n = [
+        ax[0] * fn[0] + ay[0] * rn0 + az[0] * rz0,
+        ax[1] * fn[0] + ay[1] * rn0 + az[1] * rz0,
+        ax[2] * fn[0] + ay[2] * rn0 + az[2] * rz0,
+      ];
+      const uvs = [[0, 0], [1, 0], [1, 1], [0, 1]];
+      CUBE_FACES[fi].corners.forEach((corner, vi) => {
+        const lx = corner[0] * scale, ly = corner[1] * scale, lz = corner[2] * scale;
+        const ry = ly * ca - lz * sa, rz2 = ly * sa + lz * ca;
+        const o = (fi * 4 + vi) * 14;
+        data[o] = base[0] + ax[0] * lx + ay[0] * ry + az[0] * rz2;
+        data[o + 1] = base[1] + ax[1] * lx + ay[1] * ry + az[1] * rz2;
+        data[o + 2] = base[2] + ax[2] * lx + ay[2] * ry + az[2] * rz2;
+        data[o + 3] = n[0]; data[o + 4] = n[1]; data[o + 5] = n[2];
+        const uv = tileUV(tile, uvs[vi][0], uvs[vi][1]);
+        data[o + 6] = uv[0]; data[o + 7] = uv[1];
+        data[o + 8] = 2.4;
+        data[o + 9] = light[0]; data[o + 10] = light[1]; data[o + 11] = light[2];
+        data[o + 12] = 0.7;
+        data[o + 13] = glow ? 0.1 : 0.0;
+      });
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, scene.main.fbo);
+    gl.viewport(0, 0, width, height);
+    gl.clear(gl.DEPTH_BUFFER_BIT);
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthFunc(gl.LEQUAL);
+    gl.depthMask(true);
+    gl.disable(gl.BLEND);
+    gl.enable(gl.CULL_FACE);
+    gl.cullFace(gl.BACK);
+    gl.useProgram(programs.terrain.program);
+    const T = programs.terrain.u;
+    gl.uniformMatrix4fv(T.uViewProj, false, viewProj);
+    gl.uniform3fv(T.uCamPos, camera.pos);
+    gl.uniform3fv(T.uFogColor, [0, 0, 0]);
+    gl.uniform3fv(T.uSunDir, [0.3, 0.8, 0.4]);
+    gl.uniform1f(T.uTime, performance.now() / 1000);
+    gl.uniform1f(T.uEclipse, eclipse);
+    gl.uniform1f(T.uWater, 0);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, atlasTex);
+    gl.uniform1i(T.uAtlas, 0);
+    gl.bindVertexArray(viewmodel.vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, viewmodel.vbo);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, data);
+    gl.drawElements(gl.TRIANGLES, 36, gl.UNSIGNED_INT, 0);
+    gl.bindVertexArray(null);
+    gl.disable(gl.CULL_FACE);
   }
 
   function setupAttribs(stride) {
@@ -372,7 +626,7 @@ export function createRenderer(canvas) {
   }
 
   function render(frame) {
-    const { world, camera, time, eclipse, network, overlay, selection, particles } = frame;
+    const { world, camera, time, eclipse, network, overlay, target, held, selection, particles } = frame;
     resize();
     const { viewProj, dir } = viewProjection(camera.pos, camera.yaw, camera.pitch, camera.fov ?? 1.22, width / height);
     const invVP = invert(viewProj);
@@ -451,6 +705,12 @@ export function createRenderer(canvas) {
       gl.bindVertexArray(hardlightData.vao);
       gl.drawElements(gl.TRIANGLES, hardlightData.count, gl.UNSIGNED_INT, 0);
     }
+    gl.blendFunc(gl.ONE, gl.ONE);
+    if (hardlightLines && hardlightLines.count) {
+      gl.bindVertexArray(hardlightLines.vao);
+      gl.drawArrays(gl.LINES, 0, hardlightLines.count);
+    }
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
 
     // Optical gizmos.
     gl.uniform1f(G.uMode, 0);
@@ -509,20 +769,41 @@ export function createRenderer(canvas) {
       gl.deleteBuffer(dyn.vbo);
     }
 
-    // Selection outline and mining cracks.
-    if (selection) {
+    // Targeted face, placement ghost, direction arrows and mining cracks.
+    if (target || selection) {
       gl.useProgram(programs.glow.program);
-      gl.uniform1f(G.uMode, 2);
-      gl.uniform1f(G.uPulse, 0.4 + selection.progress * 0.6);
       gl.uniformMatrix4fv(G.uViewProj, false, viewProj);
-      const out = [];
-      selectionLines(out, selection);
-      const dyn = makeArray(out, 7);
-      gl.bindVertexArray(dyn.vao);
-      gl.drawArrays(gl.LINES, 0, dyn.count);
-      gl.deleteVertexArray(dyn.vao);
-      gl.deleteBuffer(dyn.vbo);
+      gl.uniform3fv(G.uCamPos, camera.pos);
+      gl.uniform1f(G.uTime, time);
+      gl.uniform1f(G.uMode, 0);
+      gl.uniform1f(G.uPulse, 1.0);
+      const trisOut = [], idxOut = [], linesOut = [];
+      if (target) addTargetOverlay(trisOut, idxOut, linesOut, target, camera);
+      if (selection) selectionLines(linesOut, selection);
+      gl.depthMask(false);
+      if (trisOut.length) {
+        gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+        const dyn = makeIndexed(trisOut, idxOut, 7);
+        gl.bindVertexArray(dyn.vao);
+        gl.drawElements(gl.TRIANGLES, dyn.count, gl.UNSIGNED_INT, 0);
+        gl.deleteVertexArray(dyn.vao);
+        gl.deleteBuffer(dyn.vbo);
+        gl.deleteBuffer(dyn.ibo);
+      }
+      if (linesOut.length) {
+        gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+        const dyn = makeArray(linesOut, 7);
+        gl.bindVertexArray(dyn.vao);
+        gl.drawArrays(gl.LINES, 0, dyn.count);
+        gl.deleteVertexArray(dyn.vao);
+        gl.deleteBuffer(dyn.vbo);
+      }
+      gl.depthMask(true);
+      gl.disable(gl.BLEND);
     }
+
+    // First-person held block, drawn last in its own depth slice so it never clips the world.
+    if (held && held.id) drawViewmodel(held, camera, viewProj, eclipse);
 
     gl.depthMask(true);
     gl.disable(gl.BLEND);
@@ -613,6 +894,16 @@ function line(out, a, b, color, alpha) {
   for (const p of [a, b]) out.push(p[0], p[1], p[2], color[0], color[1], color[2], alpha);
 }
 
+const PLACE_TINTS = {
+  [MIRROR]: [0.22, 0.92, 1.0],
+  [PRISM]: [0.78, 0.45, 1.0],
+  [LENS]: [0.34, 1.0, 0.72],
+  [RESONATOR]: [1.0, 0.3, 0.72],
+};
+
+const CUBE_EDGES = [[0, 1], [1, 2], [2, 3], [3, 0], [4, 5], [5, 6], [6, 7], [7, 4], [0, 4], [1, 5], [2, 6], [3, 7]];
+const FACE_NORMALS = [[0, 0, 1], [0, 0, -1], [1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0]];
+
 const CUBE_FACES = [
   { corners: [[-1, -1, 1], [1, -1, 1], [1, 1, 1], [-1, 1, 1]] },
   { corners: [[1, -1, -1], [-1, -1, -1], [-1, 1, -1], [1, 1, -1]] },
@@ -631,8 +922,7 @@ function selectionLines(out, sel) {
     [x - e, y - e, z - e], [x + 1 + e, y - e, z - e], [x + 1 + e, y - e, z + 1 + e], [x - e, y - e, z + 1 + e],
     [x - e, y + 1 + e, z - e], [x + 1 + e, y + 1 + e, z - e], [x + 1 + e, y + 1 + e, z + 1 + e], [x - e, y + 1 + e, z + 1 + e],
   ];
-  const edges = [[0, 1], [1, 2], [2, 3], [3, 0], [4, 5], [5, 6], [6, 7], [7, 4], [0, 4], [1, 5], [2, 6], [3, 7]];
-  for (const [i, j] of edges) line(out, p[i], p[j], col, a);
+  for (const [i, j] of CUBE_EDGES) line(out, p[i], p[j], col, a);
   if (sel.progress > 0.05) {
     for (const face of CUBE_FACES) {
       const c = face.corners;
@@ -720,7 +1010,7 @@ void main() {
   vec3 color = base * vLight * 1.4;
   color += base * vEmissive * vec3(2.1, 1.85, 1.5);
   float dist = length(vWorld - uCamPos);
-  float fog = smoothstep(46.0, 122.0, dist) * mix(0.45, 1.0, vSky);
+  float fog = smoothstep(60.0, 156.0, dist) * mix(0.3, 0.92, vSky);
   color = mix(color, uFogColor * (0.45 + 0.55 * vSky), fog);
   float alpha = 1.0;
   if (uWater > 0.5) {
@@ -858,6 +1148,9 @@ void main() {
     float scan = 0.55 + 0.45 * sin(vWorld.y * 9.0 - uTime * 3.0);
     alpha *= 0.8 + 0.2 * scan;
     col *= 1.9 + scan * 0.7;
+  } else if (uMode > 2.5) {
+    col *= 1.85;
+    alpha *= 0.92 + 0.08 * sin(uTime * 2.2 + vWorld.x + vWorld.z);
   } else if (uMode > 1.5) {
     col *= 1.8;
   }
@@ -961,7 +1254,7 @@ void main() {
   c *= mix(0.60, 1.0, vig);
   c = mix(c, c * vec3(1.05, 0.98, 1.02), 1.0);
   float grain = hash21(vUV * 900.0 + fract(uTime) * 13.0) - 0.5;
-  c += grain * 0.018;
+  c += grain * 0.011;
   outColor = vec4(c, 1.0);
 }`;
 
