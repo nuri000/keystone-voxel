@@ -5,6 +5,7 @@
 import {
   WORLD, SPAWN, BEACON, STEP, MAX_FRAME, ECLIPSE_SECONDS, HOTBAR, OPTICAL, BLOCKS,
   AIR, WATER, MIRROR, PRISM, LENS, RESONATOR, QUARTZ, SHARD_ORE, SPECTRUM, CRAFT_COST,
+  BASALT, SLATE, MESA, SUNSTONE, MOUSE_SENSITIVITY, MOUSE_SPIKE_PX, SENSITIVITY_MIN, SENSITIVITY_MAX,
 } from './config.js';
 import { World, packKey } from './world.js';
 import { generateWorld } from './worldgen.js';
@@ -25,7 +26,7 @@ const SEED = Number.isInteger(seedParam) ? seedParam : 20261129;
 const canvas = document.getElementById('game');
 const renderer = createRenderer(canvas);
 const audio = createAudio();
-const ui = createUI(document.getElementById('ui'), { start: startGame, resume: resumeGame, restart: restartGame });
+const ui = createUI(document.getElementById('ui'), { start: startGame, resume: resumeGame, restart: restartGame, sensitivity: setSensitivity });
 
 let world;
 let light;
@@ -52,9 +53,24 @@ const state = {
   lastHud: 0,
   eclipseBeat: 0,
   frame: 0,
+  sensitivity: MOUSE_SENSITIVITY,
+  swing: 0,
+  swingKind: 'place',
 };
 
-const inventory = { [MIRROR]: 4, [PRISM]: 2, [LENS]: 1, [RESONATOR]: 2 };
+try {
+  const saved = Number(localStorage.getItem('solprism.sensitivity'));
+  if (Number.isFinite(saved) && saved >= SENSITIVITY_MIN && saved <= SENSITIVITY_MAX) state.sensitivity = saved;
+} catch { /* storage is optional */ }
+
+// A usable starting kit: structural stock for bridging and building, plus enough optics to experiment.
+function freshInventory() {
+  return {
+    [BASALT]: 32, [SLATE]: 32, [MESA]: 24, [QUARTZ]: 8,
+    [MIRROR]: 4, [PRISM]: 2, [LENS]: 1, [RESONATOR]: 2, [SUNSTONE]: 8,
+  };
+}
+const inventory = freshInventory();
 
 const PARTICLE_COLORS = {
   1: [0.16, 0.18, 0.26], 2: [0.24, 0.28, 0.38], 3: [0.5, 0.31, 0.19], 4: [0.6, 0.42, 0.24],
@@ -76,6 +92,7 @@ function boot() {
   ui.setCounts(inventory);
   ui.setSpectrum(network.lit);
   ui.setEclipse(0, ECLIPSE_SECONDS, state.shards);
+  ui.setSensitivity(state.sensitivity);
   ui.setMode('title');
 
   if (shotName) runShot(shotName);
@@ -132,7 +149,7 @@ function restartGame() {
     placeRot: { [MIRROR]: 0, [PRISM]: 0, [RESONATOR]: 0 },
   });
   for (const k of Object.keys(inventory)) delete inventory[k];
-  Object.assign(inventory, { [MIRROR]: 4, [PRISM]: 2, [LENS]: 1, [RESONATOR]: 2 });
+  Object.assign(inventory, freshInventory());
   refreshOptics();
   renderer.updateChunks(world, light, player.pos, true);
   ui.setHotbar(state.selected);
@@ -176,10 +193,8 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') listener.sprint = true;
   if (e.code === 'Space') listener.jump = true;
   if (state.mode !== 'play') return;
-  if (/^Digit[1-9]$/.test(e.code)) {
-    state.selected = Number(e.code.slice(5)) - 1;
-    ui.setHotbar(state.selected);
-  }
+  if (e.repeat) return;
+  if (/^Digit[1-9]$/.test(e.code)) selectSlot(Number(e.code.slice(5)) - 1);
   if (e.code === 'KeyV') {
     state.overlay = !state.overlay;
     ui.setOverlay(state.overlay);
@@ -188,6 +203,14 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'KeyR') rotateOptical();
   if (e.code === 'KeyC') craft();
 });
+
+function selectSlot(index) {
+  if (state.mode !== 'play') return;
+  const next = ((index % HOTBAR.length) + HOTBAR.length) % HOTBAR.length;
+  if (next === state.selected) return;
+  state.selected = next;
+  ui.setHotbar(next);
+}
 
 window.addEventListener('keyup', (e) => {
   if (e.code === 'KeyW') listener.forward = false;
@@ -198,14 +221,32 @@ window.addEventListener('keyup', (e) => {
   if (e.code === 'Space') listener.jump = false;
 });
 
+function setSensitivity(value) {
+  const v = Math.max(SENSITIVITY_MIN, Math.min(SENSITIVITY_MAX, Number(value) || MOUSE_SENSITIVITY));
+  state.sensitivity = v;
+  ui.setSensitivity(v);
+  try { localStorage.setItem('solprism.sensitivity', String(v)); } catch { /* storage is optional */ }
+}
+
 window.addEventListener('mousemove', (e) => {
   if (document.pointerLockElement !== canvas || state.mode !== 'play') return;
-  player.yaw -= e.movementX * 0.0022;
-  player.pitch -= e.movementY * 0.0022;
+  // Ignore pointer-lock spikes (Alt-Tab resets, browser jumps) and clamp each event.
+  const mx = Math.max(-MOUSE_SPIKE_PX, Math.min(MOUSE_SPIKE_PX, e.movementX || 0));
+  const my = Math.max(-MOUSE_SPIKE_PX, Math.min(MOUSE_SPIKE_PX, e.movementY || 0));
+  player.yaw -= mx * state.sensitivity;
+  player.pitch -= my * state.sensitivity;
   player.pitch = Math.max(-1.52, Math.min(1.52, player.pitch));
 });
 
-canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+canvas.addEventListener('wheel', (e) => {
+  if (state.mode !== 'play') return;
+  e.preventDefault();
+  const dir = Math.sign(e.deltaY);
+  if (dir !== 0) selectSlot(state.selected + dir);
+}, { passive: false });
+
+// Right-click never opens the browser menu anywhere in the game.
+window.addEventListener('contextmenu', (e) => e.preventDefault());
 canvas.addEventListener('mousedown', (e) => {
   if (state.mode === 'title') { startGame(); return; }
   if (state.mode === 'pause') return;
@@ -214,7 +255,14 @@ canvas.addEventListener('mousedown', (e) => {
     return;
   }
   if (e.button === 0) miningHeld = true;
-  if (e.button === 2) placeBlock();
+  if (e.button === 2) {
+    e.preventDefault();
+    placeBlock();
+  }
+});
+document.addEventListener('pointerdown', (e) => {
+  // Some browsers deliver the click on the locked document instead of the canvas.
+  if (e.button === 2 && e.target !== canvas && state.mode === 'play' && document.pointerLockElement === canvas) placeBlock();
 });
 window.addEventListener('mouseup', (e) => {
   if (e.button === 0) miningHeld = false;
@@ -247,6 +295,9 @@ function breakAt(hit) {
   world.set(hit.x, hit.y, hit.z, AIR);
   spawnParticles(hit.x, hit.y, hit.z, id, 16);
   audio.breakBlock();
+  inventory[id] = Math.min(99, (inventory[id] ?? 0) + 1);
+  state.swing = 1;
+  state.swingKind = 'mine';
   if (def.shard) {
     state.shards += 1;
     state.elapsed = Math.max(0, state.elapsed - 14);
@@ -257,32 +308,47 @@ function breakAt(hit) {
   ui.setCounts(inventory);
 }
 
-function placeBlock() {
-  if (state.mode !== 'play') return;
+/** The cell RMB would fill, with the active block and whether that placement is legal. */
+function placementTarget() {
+  if (state.mode !== 'play') return null;
   const hit = currentHit();
-  if (!hit) return;
+  if (!hit) return null;
   const x = hit.x + hit.nx, y = hit.y + hit.ny, z = hit.z + hit.nz;
-  if (y < 0 || y >= WORLD.y) return;
-  const existing = world.get(x, y, z);
-  if (existing !== AIR && existing !== WATER) return;
   const id = HOTBAR[state.selected];
-  if (!id) return;
-  if (OPTICAL.has(id) && (inventory[id] ?? 0) <= 0) {
-    ui.toast('no optics left — press C to craft');
-    return;
-  }
+  if (!id) return null;
+  const rot = id === MIRROR ? state.placeRot[MIRROR] : id === PRISM ? state.placeRot[PRISM] : id === RESONATOR ? state.placeRot[RESONATOR] : 0;
+  let reason = '';
+  if (y < 0 || y >= WORLD.y) reason = 'out of reach';
+  else if (world.hardlight.has(packKey(x, y, z))) reason = 'blocked by hard light';
+  else if (world.get(x, y, z) !== AIR && world.get(x, y, z) !== WATER) reason = 'blocked';
+  else if ((inventory[id] ?? 0) <= 0) reason = `out of ${BLOCKS[id].name.toLowerCase()} — press C to craft`;
+  else if (cellOverlapsPlayer(x, y, z)) reason = 'too close';
+  return { x, y, z, id, rot, valid: reason === '', reason, hit };
+}
+
+/** True only when the cell intrudes into the player's body, not merely touches its bounding box. */
+function cellOverlapsPlayer(x, y, z) {
   const box = playerAABB(player.pos);
-  const min = [x, y, z], max = [x + 1, y + 1, z + 1];
-  if (box.min[0] < max[0] && box.max[0] > min[0] && box.min[1] < max[1] && box.max[1] > min[1] && box.min[2] < max[2] && box.max[2] > min[2]) {
-    ui.toast('too close');
+  const inset = 0.02;
+  return box.min[0] + inset < x + 1 && box.max[0] - inset > x
+    && box.min[1] + inset < y + 1 && box.max[1] - inset > y
+    && box.min[2] + inset < z + 1 && box.max[2] - inset > z;
+}
+
+function placeBlock() {
+  const target = placementTarget();
+  if (!target) return;
+  if (!target.valid) {
+    ui.toast(target.reason);
     return;
   }
+  const { x, y, z, id, rot } = target;
   world.set(x, y, z, id);
-  if (id === MIRROR) world.setRotation(x, y, z, state.placeRot[MIRROR]);
-  if (id === PRISM) world.setRotation(x, y, z, state.placeRot[PRISM]);
-  if (id === RESONATOR) world.setRotation(x, y, z, state.placeRot[RESONATOR]);
-  if (OPTICAL.has(id)) inventory[id] -= 1;
+  if (OPTICAL.has(id)) world.setRotation(x, y, z, rot);
+  inventory[id] = Math.max(0, (inventory[id] ?? 0) - 1);
   state.placed += 1;
+  state.swing = 1;
+  state.swingKind = 'place';
   audio.place();
   refreshOptics();
   ui.setCounts(inventory);
@@ -421,6 +487,7 @@ function updatePlay(dt) {
     state.time += dt;
     state.flash = Math.max(0, state.flash - dt * 0.3);
   }
+  state.swing = Math.max(0, state.swing - dt * 3.6);
   updateParticles(dt);
   if (state.mode === 'title') {
     state.titleTime += dt;
@@ -474,12 +541,14 @@ function formatTime(t) {
 }
 
 function titleCamera() {
+  // A slow orbit around the spawn shelf: the two sun pillars frame the wordmark at the edges while
+  // the beacon's crown glow sits behind the title scrim.
   const a = state.titleTime * 0.08 + 0.9;
-  const pos = [64.5 + Math.sin(a) * 2.4, 50.4 + Math.sin(a * 0.7) * 0.4, 93 + Math.cos(a) * 1.6];
-  const target = [64.5, 43, 52];
+  const pos = [64.5 + Math.sin(a) * 0.9, 50.4 + Math.sin(a * 0.7) * 0.3, 92.5 + Math.cos(a) * 0.7];
+  const target = [64.5, 43.0, 52];
   const dx = target[0] - pos[0], dy = target[1] - pos[1], dz = target[2] - pos[2];
   const dist = Math.hypot(dx, dy, dz);
-  return { pos, yaw: Math.atan2(dx, dz), pitch: Math.asin(dy / dist), fov: 1.18 };
+  return { pos, yaw: Math.atan2(dx, dz), pitch: Math.asin(dy / dist), fov: 1.3 };
 }
 
 function playCamera() {
@@ -500,6 +569,9 @@ function updateHud() {
 }
 
 function renderCamera(camera) {
+  const live = state.mode === 'play' && !shotName;
+  const target = live ? placementTarget() : null;
+  const swing = live ? Math.max(state.swing, mining.active ? 0.4 + 0.3 * Math.abs(Math.sin(state.time * 11)) : 0) : 0;
   renderer.render({
     world,
     camera,
@@ -507,7 +579,9 @@ function renderCamera(camera) {
     eclipse: Math.min(1, Math.max(0, state.elapsed / ECLIPSE_SECONDS)),
     network,
     overlay: state.overlay,
-    selection: state.mode === 'play' && mining.active ? { x: mining.x, y: mining.y, z: mining.z, progress: mining.progress } : null,
+    target,
+    held: live ? { id: HOTBAR[state.selected], swing, bobPhase: player.bobPhase, sprint: player.sprint } : null,
+    selection: live && mining.active ? { x: mining.x, y: mining.y, z: mining.z, progress: mining.progress } : null,
     particles,
     flash: state.flash,
   });
@@ -563,4 +637,46 @@ function runShot(name) {
 
 function playCameraForShot() {
   return shotScene.camera;
+}
+
+// A tiny read-only surface for the automated Chromium playtest. Only present with ?test=1, and it
+// exposes what the test must observe (position, slots, inventory, rotations) rather than controls.
+if (params.get('test') === '1') {
+  window.__solTest = {
+    snapshot: () => ({
+      mode: state.mode,
+      pos: player.pos.slice(),
+      vel: player.vel.slice(),
+      input: { ...listener },
+      yaw: player.yaw,
+      pitch: player.pitch,
+      selected: state.selected,
+      slot: [...document.querySelectorAll('#hotbar .slot')].findIndex((n) => n.classList.contains('sel')),
+      inventory: { ...inventory },
+      placed: state.placed,
+      shards: state.shards,
+      sensitivity: state.sensitivity,
+      lit: { ...network.lit },
+      hardlight: world.hardlight.size,
+      mining: { ...mining },
+    }),
+    blockAt: (x, y, z) => world.get(x, y, z),
+    rotationAt: (x, y, z) => world.rotationAt(x, y, z),
+    hit: () => currentHit(),
+    target: () => placementTarget(),
+    aimAt: (x, y, z) => {
+      const eye = eyePosition(player);
+      const dx = x - eye[0], dy = y - eye[1], dz = z - eye[2];
+      const dist = Math.hypot(dx, dy, dz) || 1;
+      player.yaw = Math.atan2(dx, dz);
+      player.pitch = Math.asin(Math.max(-1, Math.min(1, dy / dist)));
+    },
+    setPitch: (v) => { player.pitch = v; },
+    teleport: (x, y, z, yaw = player.yaw, pitch = player.pitch) => {
+      player.pos = [x, y, z];
+      player.vel = [0, 0, 0];
+      player.yaw = yaw;
+      player.pitch = pitch;
+    },
+  };
 }

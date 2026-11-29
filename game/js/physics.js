@@ -104,8 +104,10 @@ export function stepPlayer(world, player, input, dt) {
   const forward = (input.forward ? 1 : 0) - (input.back ? 1 : 0);
   const strafe = (input.right ? 1 : 0) - (input.left ? 1 : 0);
   const sin = Math.sin(player.yaw), cos = Math.cos(player.yaw);
-  let wx = sin * forward + cos * strafe;
-  let wz = cos * forward - sin * strafe;
+  // The camera's right vector is (-cos yaw, 0, sin yaw), so D (strafe +1) must move along that
+  // vector: +X while facing -Z, -X while facing +Z.
+  let wx = sin * forward - cos * strafe;
+  let wz = cos * forward + sin * strafe;
   const wl = Math.hypot(wx, wz);
   if (wl > 0) { wx /= wl; wz /= wl; }
   player.sprint = Boolean(input.sprint) && forward > 0;

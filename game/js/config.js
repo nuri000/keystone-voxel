@@ -100,6 +100,13 @@ export const HOTBAR = [BASALT, SLATE, MESA, QUARTZ, MIRROR, PRISM, LENS, RESONAT
 export const OPTICAL = new Set([MIRROR, PRISM, LENS, RESONATOR]);
 export const CRAFT_COST = 2;
 
+// Look speed in radians per pixel at sensitivity 1.0. Halved from the original feel, with a pause-menu
+// slider spanning 0.6x to 4.2x and single-event spikes above 120 px ignored.
+export const MOUSE_SENSITIVITY = 0.0018;
+export const MOUSE_SPIKE_PX = 120;
+export const SENSITIVITY_MIN = 0.0006;
+export const SENSITIVITY_MAX = 0.0042;
+
 export function isSolidBlock(id) {
   return BLOCKS[id] ? BLOCKS[id].solid : false;
 }

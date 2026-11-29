@@ -26,9 +26,9 @@ export function createUI(root, callbacks = {}) {
         <span class="dot"></span><span class="ring"></span>
         <div class="orient" id="orient"><span class="plane"></span><span class="n"></span></div>
       </div>
-      <div class="slotname" id="slotname"></div>
+      <div class="slotname" id="slotname"><b></b><span class="n"></span><i></i></div>
       <div class="hotbar" id="hotbar"></div>
-      <div class="hints" id="hints"><b>WASD</b> move &nbsp; <b>SPACE</b> leap &nbsp; <b>LMB</b> mine &nbsp; <b>RMB</b> place<br><b>R</b> rotate optics &nbsp; <b>V</b> overlay &nbsp; <b>C</b> craft mirror (2◆)</div>
+      <div class="hints" id="hints"><b>WASD</b> move &nbsp; <b>SPACE</b> leap &nbsp; <b>LMB</b> mine &nbsp; <b>RMB</b> place<br><b>1-9</b>/<b>WHEEL</b> select &nbsp; <b>R</b> rotate &nbsp; <b>V</b> overlay &nbsp; <b>C</b> craft</div>
       <div class="overlaybadge" id="overlaybadge"><span class="dot"></span>optical overlay</div>
       <div class="toast" id="toast"></div>
     </div>
@@ -51,6 +51,10 @@ export function createUI(root, callbacks = {}) {
         <div class="ek">survey suspended</div>
         <h1>Paused</h1>
         <p>The sun is still failing. Every mirror matters.</p>
+        <div class="setting">
+          <div class="setting-row"><label for="sensitivity">mouse sensitivity</label><span id="sensVal">1.8</span></div>
+          <input id="sensitivity" type="range" min="600" max="4200" step="100" value="1800" aria-label="mouse sensitivity">
+        </div>
         <div class="actions"><button class="primary" id="resumeBtn">Resume</button><button id="restartBtn">Restart</button></div>
         <div class="fine">ESC returns to the canyon.</div>
       </div>
@@ -87,9 +91,16 @@ export function createUI(root, callbacks = {}) {
   const plane = orient.querySelector('.plane');
   const receptorEls = [...root.querySelectorAll('.receptor')];
   const toastEl = el('toast');
+  const slotNameEl = el('slotname');
+  const slotNameB = slotNameEl.querySelector('b');
+  const slotNameN = slotNameEl.querySelector('.n');
+  const slotNameHint = slotNameEl.querySelector('i');
+  const sensInput = el('sensitivity');
+  const sensVal = el('sensVal');
   let toastTimer = 0;
-  let lastSlot = -1;
-  let slotTimer = 0;
+  let selectedIndex = 0;
+  let counts = {};
+  let sensitivity = 0.0018;
 
   HOTBAR.forEach((id, i) => {
     const div = document.createElement('div');
@@ -109,25 +120,28 @@ export function createUI(root, callbacks = {}) {
       g.textContent = '';
       div.appendChild(g);
     }
-    if (OPTICAL.has(id)) {
-      const count = document.createElement('span');
-      count.className = 'count';
-      count.dataset.count = String(id);
-      div.appendChild(count);
-    }
+    const count = document.createElement('span');
+    count.className = 'count';
+    count.dataset.count = String(id);
+    div.appendChild(count);
     hotbar.appendChild(div);
   });
 
+  function updateSlotLabel() {
+    const id = HOTBAR[selectedIndex];
+    const def = BLOCKS[id];
+    if (!def) return;
+    const left = counts[id] ?? 0;
+    slotNameB.textContent = def.name.toUpperCase();
+    slotNameN.textContent = `×${left}`;
+    slotNameN.classList.toggle('none', left <= 0);
+    slotNameHint.textContent = OPTICAL.has(id) ? 'RMB place · R turn' : 'LMB mine · RMB place';
+  }
+
   function setHotbar(selected) {
-    [...hotbar.children].forEach((c, i) => c.classList.toggle('sel', i === selected));
-    if (selected !== lastSlot) {
-      lastSlot = selected;
-      const def = BLOCKS[HOTBAR[selected]];
-      slotname.textContent = def ? def.name : '';
-      slotname.classList.add('show');
-      clearTimeout(slotTimer);
-      slotTimer = setTimeout(() => slotname.classList.remove('show'), 1400);
-    }
+    selectedIndex = Math.max(0, Math.min(HOTBAR.length - 1, selected));
+    [...hotbar.children].forEach((c, i) => c.classList.toggle('sel', i === selectedIndex));
+    updateSlotLabel();
   }
 
   function setSpectrum(lit) {
@@ -191,13 +205,28 @@ export function createUI(root, callbacks = {}) {
     el('hints').style.opacity = canCraft ? '1' : '0.55';
   }
 
-  function setCounts(counts) {
+  function setCounts(next) {
+    counts = next;
     for (const node of root.querySelectorAll('.count')) {
       const id = Number(node.dataset.count);
       node.textContent = String(counts[id] ?? 0);
       node.classList.toggle('none', (counts[id] ?? 0) <= 0);
     }
+    updateSlotLabel();
   }
+
+  function setSensitivity(value) {
+    sensitivity = Math.max(0.0006, Math.min(0.0042, Number(value) || 0.0018));
+    const slider = Math.round(sensitivity * 1_000_000);
+    if (Number(sensInput.value) !== slider) sensInput.value = String(slider);
+    sensVal.textContent = `${(sensitivity * 1000).toFixed(1)}×`;
+  }
+
+  sensInput.addEventListener('input', () => {
+    setSensitivity(Number(sensInput.value) / 1_000_000);
+    callbacks.sensitivity?.(sensitivity);
+  });
+  sensInput.addEventListener('change', () => callbacks.sensitivity?.(sensitivity));
 
   el('startBtn').addEventListener('click', (e) => { e.stopPropagation(); callbacks.start?.(); });
   el('resumeBtn').addEventListener('click', (e) => { e.stopPropagation(); callbacks.resume?.(); });
@@ -205,7 +234,8 @@ export function createUI(root, callbacks = {}) {
   el('againBtn').addEventListener('click', (e) => { e.stopPropagation(); callbacks.restart?.(); });
 
   return {
-    setHotbar, setSpectrum, setEclipse, setCrosshair, setOverlay, toast, setMode, setCraft, setCounts,
+    setHotbar, setSpectrum, setEclipse, setCrosshair, setOverlay, toast, setMode, setCraft, setCounts, setSensitivity,
+    getSensitivity: () => sensitivity,
     getMode: () => (end.classList.contains('on') ? 'End' : pause.classList.contains('on') ? 'Pause' : title.classList.contains('on') ? 'Title' : 'Play'),
     hideBoot() { const b = document.getElementById('boot'); if (b) { b.classList.add('gone'); setTimeout(() => b.remove(), 1000); } },
   };
