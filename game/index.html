@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SOLPRISM — light is a building material</title>
+<link rel="stylesheet" href="./style.css">
+</head>
+<body>
+<canvas id="game" aria-label="SOLPRISM: a twilight voxel sandbox where beams of light are physical, buildable mechanics"></canvas>
+<div id="ui"></div>
+<div id="boot"><div class="boot-inner"><span class="boot-mark">SOLPRISM</span><span class="boot-line"></span><span class="boot-status">kindling the twin suns…</span></div></div>
+<script>
+  window.__solStatus = 'loading';
+  function showError(message) {
+    window.__solStatus = 'error';
+    const b = document.getElementById('boot');
+    if (b) {
+      b.classList.remove('gone');
+      b.innerHTML = '<div class="boot-inner"><span class="boot-mark">SOLPRISM</span><span class="boot-line"></span><span class="boot-status" style="max-width:80vw;text-align:center;text-transform:none;letter-spacing:0">' + String(message).replace(/[<>&]/g, '') + '</span></div>';
+    }
+    console.error(message);
+  }
+  window.addEventListener('error', (e) => showError((e.error && e.error.stack) || e.message));
+  window.addEventListener('unhandledrejection', (e) => showError((e.reason && e.reason.stack) || e.reason));
+</script>
+<script type="module" src="./js/main.js"></script>
+</body>
+</html>

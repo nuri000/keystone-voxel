@@ -1,0 +1,7 @@
+{
+  "name": "solprism",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "SOLPRISM - a twilight voxel sandbox where light is a building material."
+}
