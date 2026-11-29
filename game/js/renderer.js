@@ -115,8 +115,8 @@ export function createRenderer(canvas) {
     disposeDyn(glowTris); disposeDyn(glowLines); disposeDyn(hardlightData); disposeDyn(hardlightLines);
     const halo = [], glow = [], core = [], idx = [], motes = [];
     for (const beam of network.beams) {
-      addBeamQuads(halo, idx, beam, beam.sky ? 6.0 : 6.2, beam.sky ? 0.12 : 0.15);
-      addBeamQuads(glow, idx, beam, 2.6, 0.55);
+      addBeamQuads(halo, idx, beam, beam.sky ? 5.2 : 4.8, beam.sky ? 0.11 : 0.12);
+      addBeamQuads(glow, idx, beam, 2.2, 0.55);
       addBeamQuads(core, idx, beam, 0.72, 0.5);
       const len = Math.hypot(beam.b[0] - beam.a[0], beam.b[1] - beam.a[1], beam.b[2] - beam.a[2]);
       const count = Math.min(28, Math.max(2, Math.ceil(len * 0.9)));
@@ -143,6 +143,15 @@ export function createRenderer(canvas) {
       const [x, y, z] = key.split(',').map(Number);
       const id = world.get(x, y, z);
       if (id) addGizmo(gt, gi, gls, x, y, z, id, rot);
+    }
+    // A glowing impact flare wherever a real (non-sky) beam ends on stone or an optic.
+    const flares = new Set();
+    for (const beam of network.beams) {
+      if (beam.sky) continue;
+      const key = `${beam.b[0].toFixed(1)},${beam.b[1].toFixed(1)},${beam.b[2].toFixed(1)}`;
+      if (flares.has(key)) continue;
+      flares.add(key);
+      addImpactFlare(gt, gi, gls, beam.b, SPECTRUM[beam.color].rgb, 0.2 + Math.min(0.12, beam.intensity * 0.08));
     }
     for (const r of world.receivers) addReceiverGlyph(gt, gi, gls, r, network.lit[r.color]);
     glowTris = makeIndexed(gt, gi, 7);
@@ -285,14 +294,16 @@ export function createRenderer(canvas) {
   }
 
   function addBridgeBoxes(out, idx, lines, bridge) {
-    const col = SPECTRUM[bridge.color].rgb;
+    // A saturated cyan body with near-white grid seams: maximum separation from the warm canyon.
+    const col = SPECTRUM.cyan.rgb;
+    const edge = [0.62, 1.0, 1.0];
     for (const [x, y, z] of bridge.cells) {
       const s = 0.5;
       const c = [x + 0.5, y + 0.5, z + 0.5];
       for (const face of CUBE_FACES) {
         const base = out.length / 7;
         for (const [ox, oy, oz] of face.corners) {
-          out.push(c[0] + ox * s, c[1] + oy * s, c[2] + oz * s, col[0], col[1], col[2], 0.72);
+          out.push(c[0] + ox * s, c[1] + oy * s, c[2] + oz * s, col[0], col[1], col[2], 0.42);
         }
         idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
       }
@@ -303,12 +314,29 @@ export function createRenderer(canvas) {
         [x + 0.5 - e, top, z + 0.5 - e], [x + 0.5 + e, top, z + 0.5 - e],
         [x + 0.5 + e, top, z + 0.5 + e], [x + 0.5 - e, top, z + 0.5 + e],
       ];
-      for (let i = 0; i < 4; i++) line(lines, corners[i], corners[(i + 1) % 4], col, 0.72);
-      line(lines, [c[0] - e, top, c[2]], [c[0] + e, top, c[2]], [1, 1, 1], 0.5);
-      line(lines, [c[0], top, c[2] - e], [c[0], top, c[2] + e], [1, 1, 1], 0.5);
+      for (let i = 0; i < 4; i++) line(lines, corners[i], corners[(i + 1) % 4], edge, 1.0);
+      line(lines, [c[0] - e, top, c[2]], [c[0] + e, top, c[2]], [1, 1, 1], 0.62);
+      line(lines, [c[0], top, c[2] - e], [c[0], top, c[2] + e], [1, 1, 1], 0.62);
       for (const [ox, oz] of [[-e, -e], [e, -e], [e, e], [-e, e]]) {
-        line(lines, [c[0] + ox, y + 0.06, c[2] + oz], [c[0] + ox, top, c[2] + oz], col, 0.42);
+        line(lines, [c[0] + ox, y + 0.06, c[2] + oz], [c[0] + ox, top, c[2] + oz], col, 0.6);
       }
+    }
+  }
+
+  function addImpactFlare(gt, gi, gls, p, col, scale) {
+    const top = [p[0], p[1] + scale, p[2]], bot = [p[0], p[1] - scale, p[2]];
+    const ring = [
+      [p[0] + scale * 0.7, p[1], p[2]], [p[0], p[1], p[2] + scale * 0.7],
+      [p[0] - scale * 0.7, p[1], p[2]], [p[0], p[1], p[2] - scale * 0.7],
+    ];
+    for (let i = 0; i < 4; i++) {
+      tri(gt, gi, top, ring[i], ring[(i + 1) % 4], col, 0.55);
+      tri(gt, gi, bot, ring[i], ring[(i + 1) % 4], col, 0.45);
+      tri(gt, gi, p, ring[i], ring[(i + 1) % 4], [1, 1, 1], 0.16);
+    }
+    for (const axis of [[1, 0, 0], [0, 1, 0], [0, 0, 1]]) {
+      line(gls, [p[0] - axis[0] * scale * 1.7, p[1] - axis[1] * scale * 1.7, p[2] - axis[2] * scale * 1.7],
+        [p[0] + axis[0] * scale * 1.7, p[1] + axis[1] * scale * 1.7, p[2] + axis[2] * scale * 1.7], [1, 1, 1], 0.4);
     }
   }
 
@@ -625,8 +653,16 @@ export function createRenderer(canvas) {
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
 
+  let lastRender = null;
+
   function render(frame) {
     const { world, camera, time, eclipse, network, overlay, target, held, selection, particles } = frame;
+    lastRender = {
+      held: held?.id ?? null,
+      target: Boolean(target && target.valid),
+      targetCell: target ? [target.x, target.y, target.z] : null,
+      overlay: Boolean(overlay),
+    };
     resize();
     const { viewProj, dir } = viewProjection(camera.pos, camera.yaw, camera.pitch, camera.fov ?? 1.22, width / height);
     const invVP = invert(viewProj);
@@ -880,6 +916,7 @@ export function createRenderer(canvas) {
       return { chunks: chunks.size, nonEmpty, water, tris: Math.round(tris) };
     },
     _scene: () => scene,
+    getDebug: () => lastRender,
   };
 }
 
@@ -1061,18 +1098,21 @@ void main() {
     float twinkle = 0.55 + 0.45 * sin(uTime * 1.7 + star * 30.0);
     col += vec3(0.85, 0.9, 1.0) * step(0.9975, star) * twinkle * smoothstep(0.02, 0.25, h) * 1.5;
   }
-  // Layered mountain silhouettes behind the world's edge.
+  // Layered mountain silhouettes behind the world's edge. Every azimuth-dependent noise sample
+  // is taken on the unit circle, so the ridge, aurora and haze meet themselves exactly at the
+  // +/-PI wrap and the 360-degree horizon has no vertical seam.
   float ang = atan(dir.x, dir.z);
+  vec2 circ = vec2(cos(ang), sin(ang));
   // A faint prismatic aurora, echoing the optical theme.
   float band = exp(-pow((h - 0.30 + 0.045 * sin(ang * 2.6 + uTime * 0.04)) * 7.0, 2.0));
-  float weave = 0.45 + 0.55 * noise2(vec2(ang * 5.0 + uTime * 0.05, h * 9.0));
+  float weave = 0.45 + 0.55 * noise2(circ * 5.0 + vec2(uTime * 0.05, h * 9.0));
   col += mix(vec3(0.18, 0.55, 0.75), vec3(0.55, 0.28, 0.8), 0.5 + 0.5 * sin(ang * 3.0)) * band * weave * 0.16;
-  float ridge = 0.06 + noise2(vec2(ang * 3.0 + 4.0, 1.0)) * 0.055;
-  float farRidge = 0.035 + noise2(vec2(ang * 2.2, 8.0)) * 0.06;
+  float ridge = 0.06 + noise2(circ * 3.0 + vec2(4.0, 1.0)) * 0.055;
+  float farRidge = 0.035 + noise2(circ * 2.2 + vec2(0.0, 8.0)) * 0.06;
   col = mix(col, vec3(0.16, 0.10, 0.22), smoothstep(ridge + 0.005, ridge - 0.01, h));
   col = mix(col, vec3(0.085, 0.06, 0.14), smoothstep(farRidge + 0.004, farRidge - 0.012, h));
   // Low drifting haze.
-  col += vec3(0.5, 0.22, 0.18) * smoothstep(0.14, 0.0, abs(h - 0.02)) * (0.10 + 0.05 * noise2(vec2(ang * 8.0 + uTime * 0.02, uTime * 0.03)));
+  col += vec3(0.5, 0.22, 0.18) * smoothstep(0.14, 0.0, abs(h - 0.02)) * (0.10 + 0.05 * noise2(circ * 8.0 + vec2(uTime * 0.02, uTime * 0.03)));
   col *= mix(1.0, 0.42, uEclipse);
   col = mix(col, vec3(0.16, 0.05, 0.10), uEclipse * 0.35);
   outColor = vec4(col, 1.0);
@@ -1147,7 +1187,7 @@ void main() {
   if (uMode > 0.5 && uMode < 1.5) {
     float scan = 0.55 + 0.45 * sin(vWorld.y * 9.0 - uTime * 3.0);
     alpha *= 0.8 + 0.2 * scan;
-    col *= 1.9 + scan * 0.7;
+    col *= 0.9 + scan * 0.45;
   } else if (uMode > 2.5) {
     col *= 1.85;
     alpha *= 0.92 + 0.08 * sin(uTime * 2.2 + vWorld.x + vWorld.z);

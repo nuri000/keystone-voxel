@@ -18,7 +18,7 @@ body { font-family: var(--sans); color: var(--ink); user-select: none; -webkit-u
 button { font-family: inherit; cursor: pointer; }
 
 #boot {
-  position: fixed; inset: 0; display: grid; place-items: center; background:
+  position: fixed; inset: 0; display: grid; place-items: center; pointer-events: none; background:
     radial-gradient(60% 45% at 50% 58%, rgba(92, 234, 255, 0.10), transparent 70%),
     radial-gradient(50% 40% at 50% 100%, rgba(255, 154, 60, 0.10), transparent 70%),
     #08070f;
@@ -46,7 +46,7 @@ button { font-family: inherit; cursor: pointer; }
 .receptor em { font-style: normal; font-family: var(--mono); font-size: 8px; letter-spacing: 0.18em; color: var(--dim); }
 .receptor.cyan { color: var(--cyan); } .receptor.amber { color: var(--amber); } .receptor.violet { color: var(--violet); }
 
-.eclipse { position: absolute; top: 22px; right: 26px; width: 176px; text-align: right; }
+.eclipse { position: absolute; top: 16px; right: 20px; width: 196px; text-align: right; padding: 9px 12px 9px 14px; border: 1px solid rgba(213, 198, 255, 0.14); border-radius: 10px; background: rgba(9, 8, 18, 0.58); backdrop-filter: blur(9px); }
 .eclipse .row { display: flex; justify-content: flex-end; align-items: baseline; gap: 10px; margin-bottom: 8px; }
 .eclipse .label { font-family: var(--mono); font-size: 8px; letter-spacing: 0.22em; color: var(--dim); text-transform: uppercase; }
 .eclipse .clock { font-family: var(--mono); font-size: 12px; letter-spacing: 0.08em; color: #e9e2ff; }
@@ -82,8 +82,8 @@ button { font-family: inherit; cursor: pointer; }
 .crosshair .orient .n { position: absolute; left: 50%; top: 0; width: 1px; height: 7px; background: var(--gold); }
 .crosshair.mining .ring { border-color: rgba(255, 196, 92, 0.9); box-shadow: 0 0 10px rgba(255, 196, 92, 0.4); }
 
-.hints { position: absolute; bottom: 22px; left: 24px; max-width: 330px; font-family: var(--mono); font-size: 8.5px; line-height: 1.85; letter-spacing: 0.08em; color: rgba(196, 184, 220, 0.55); text-transform: uppercase; }
-.hints b { color: rgba(240, 232, 255, 0.85); font-weight: 500; }
+.hints { position: absolute; bottom: 18px; left: 18px; max-width: 330px; padding: 8px 12px; border: 1px solid rgba(213, 198, 255, 0.12); border-radius: 9px; background: rgba(9, 8, 18, 0.56); backdrop-filter: blur(9px); font-family: var(--mono); font-size: 8.5px; line-height: 1.85; letter-spacing: 0.08em; color: rgba(214, 204, 234, 0.72); text-transform: uppercase; }
+.hints b { color: rgba(245, 239, 255, 0.95); font-weight: 500; }
 .overlaybadge { position: absolute; bottom: 26px; right: 26px; display: flex; align-items: center; gap: 9px; font-family: var(--mono); font-size: 9px; letter-spacing: 0.18em; color: var(--cyan); text-transform: uppercase; opacity: 0; transition: opacity 0.3s; }
 .overlaybadge.on { opacity: 1; }
 .overlaybadge .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--cyan); box-shadow: 0 0 10px var(--cyan); }

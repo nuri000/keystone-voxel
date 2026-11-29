@@ -548,7 +548,7 @@ function titleCamera() {
   const target = [64.5, 43.0, 52];
   const dx = target[0] - pos[0], dy = target[1] - pos[1], dz = target[2] - pos[2];
   const dist = Math.hypot(dx, dy, dz);
-  return { pos, yaw: Math.atan2(dx, dz), pitch: Math.asin(dy / dist), fov: 1.3 };
+  return { pos, yaw: Math.atan2(dx, dz), pitch: Math.asin(dy / dist), fov: 1.52 };
 }
 
 function playCamera() {
@@ -607,6 +607,7 @@ function runShot(name) {
   state.overlay = shotScene.overlay;
   state.selected = shotScene.selected;
   state.elapsed = ECLIPSE_SECONDS * shotScene.eclipse;
+  state.shards = shotScene.shards ?? state.shards;
   state.time = shotScene.time;
   network = null;
   refreshOptics();
@@ -614,7 +615,7 @@ function runShot(name) {
   ui.setHotbar(state.selected);
   ui.setCounts(inventory);
   ui.setSpectrum(network.lit);
-  ui.setEclipse(state.elapsed, ECLIPSE_SECONDS, 7);
+  ui.setEclipse(state.elapsed, ECLIPSE_SECONDS, state.shards);
   ui.setCraft(true);
   ui.setOverlay(state.overlay);
   ui.setMode(shotScene.mode === 'title' ? 'title' : 'play');
@@ -645,12 +646,20 @@ if (params.get('test') === '1') {
   window.__solTest = {
     snapshot: () => ({
       mode: state.mode,
+      elapsed: state.elapsed,
       pos: player.pos.slice(),
       vel: player.vel.slice(),
       input: { ...listener },
       yaw: player.yaw,
       pitch: player.pitch,
+      onGround: player.onGround,
+      overlay: state.overlay,
+      beams: network.stats.beams,
+      bounces: network.stats.bounces,
+      beamSig: Number(network.beams.reduce((sum, b) => sum + b.a[0] * 1.3 + b.a[1] * 7.1 + b.a[2] * 11.7 + b.b[0] * 17.9 + b.b[1] * 23.3 + b.b[2] * 29.1, 0).toFixed(3)),
+      rendered: renderer.getDebug(),
       selected: state.selected,
+      selectedId: HOTBAR[state.selected],
       slot: [...document.querySelectorAll('#hotbar .slot')].findIndex((n) => n.classList.contains('sel')),
       inventory: { ...inventory },
       placed: state.placed,
@@ -677,6 +686,30 @@ if (params.get('test') === '1') {
       player.vel = [0, 0, 0];
       player.yaw = yaw;
       player.pitch = pitch;
+    },
+    // Staging helpers, only under ?test=1: used to verify optics, powered bridges and the win
+    // loop without asking the harness to hand-build a puzzle for several minutes.
+    setBlock: (x, y, z, id, rot = 0) => {
+      world.set(x, y, z, id);
+      world.setRotation(x, y, z, rot);
+      refreshOptics();
+    },
+    addSunPillar: (x, y, z) => {
+      world.sunPillars.push({ x, y, z, name: 'Test Pillar' });
+      refreshOptics();
+    },
+    clearSunPillars: () => {
+      world.sunPillars = world.sunPillars.filter((p) => p.name !== 'Test Pillar');
+      refreshOptics();
+    },
+    hardlightCells: () => {
+      // packKey shifts (z + 1024) by 22 bits, so that offset itself overflows 32 bits and the
+      // z field stores only z (0..127). Read the fields back with unsigned shifts.
+      const out = [];
+      for (const k of world.hardlight) {
+        out.push([(k & 0x7ff) - 1024, ((k >>> 11) & 0x7ff) - 1024, (k >>> 22) & 0x3ff]);
+      }
+      return out;
     },
   };
 }

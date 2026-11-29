@@ -132,14 +132,16 @@ export function stepPlayer(world, player, input, dt) {
     if (input.jump) player.jumpBuffer = 0.14;
   }
 
-  player.jumpBuffer = Math.max(0, player.jumpBuffer - dt);
   player.coyote = player.onGround ? 0.1 : Math.max(0, player.coyote - dt);
+  // Spend the buffered jump before ageing it: at a low frame rate dt alone can exceed the
+  // 0.14 s buffer, which would otherwise swallow a perfectly timed Space press.
   if (player.jumpBuffer > 0 && player.coyote > 0) {
     v[1] = PLAYER.jump;
     player.jumpBuffer = 0;
     player.coyote = 0;
     player.onGround = false;
   }
+  player.jumpBuffer = Math.max(0, player.jumpBuffer - dt);
 
   player.onGround = false;
   moveAxis(world, player, 0, v[0] * dt);

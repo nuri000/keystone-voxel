@@ -92,9 +92,10 @@ export function traceOptics(world, time = 0) {
     if (!lit[r.color]) continue;
   }
 
-  // Build hard-light bridge cells from every activated resonator.
+  // Build hard-light bridge cells from every activated resonator. Hard light is always the same
+  // vivid cyan regardless of the beam colour that powers it, so a bridge reads instantly.
   for (const act of activations) {
-    const color = act.color;
+    const color = 'cyan';
     const dir = resonatorFacing(act.rotation);
     const side = dir[0] !== 0 ? [0, 0, 1] : [1, 0, 0];
     const cells = [];
