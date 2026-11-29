@@ -6,7 +6,7 @@
 [![built with Freebuff](https://img.shields.io/badge/built%20with-Freebuff-8a7dff)](https://freebuff.com)
 [![WebGL2](https://img.shields.io/badge/renderer-WebGL2-5ceaff)](#how-it-works)
 
-![SOLPRISM title screen](screenshots/01-title.png)
+![SOLPRISM title screen](screenshots/01-title.jpg)
 
 ## The twist
 
@@ -25,9 +25,9 @@ optics, and turn the canyon into one optical machine. If the eclipse wins, the r
 
 | | |
 |---|---|
-| ![A sun shaft split by a prism in the crystal shrine](screenshots/02-cavern-prism.png) | ![A hard-light bridge spanning the chasm](screenshots/03-hardlight-bridge.png) |
+| ![A sun shaft split by a prism in the crystal shrine](screenshots/02-cavern-prism.jpg) | ![A hard-light bridge spanning the chasm](screenshots/03-hardlight-bridge.jpg) |
 | **The split** — one gold shaft becomes three spectrum rays. | **The bridge** — a powered resonator materialises a walkway over the void. |
-| ![The Sky Beacon with all three receptors lit](screenshots/04-beacon-tower.png) | |
+| ![The Sky Beacon with all three receptors lit](screenshots/04-beacon-tower.jpg) | |
 | **The beacon** — cyan, amber and violet arrive together and the tower wakes. | |
 
 ## Play
@@ -49,13 +49,19 @@ external assets: every texture and sound is generated in code.
 | `Shift` | Sprint |
 | Left mouse | Mine (hold to break) |
 | Right mouse | Place the selected block |
-| `1`–`9` | Select hotbar slot |
+| `1`–`9` / mouse wheel | Select hotbar slot |
 | `R` | Rotate the optic you are aiming at, or the next optic you place |
 | `C` | Craft optics from quartz |
 | `V` | Toggle the optical ray overlay |
 | `Esc` | Pause |
 
 `Enter` / click starts the run. `R` or `Enter` restarts instantly after a win or loss.
+The pause menu has a **mouse sensitivity** slider (saved locally); look speed defaults to
+0.0018 rad/px and ignores single-event pointer-lock spikes above 120 px.
+
+Aim at a voxel to see a crisp gold face highlight and a translucent placement ghost. Optical
+blocks show a direction arrow before you place them (mirrors show where falling sunlight would
+bounce), and the selected block is held in a small viewmodel in the bottom-right.
 
 ## How it works
 
@@ -69,6 +75,8 @@ external assets: every texture and sound is generated in code.
   vertex so the spectrum spills across stone instead of only glowing in mid-air.
 - **Rendering**: WebGL2, additive volumetric beam quads with a bloom/tonemap post chain, a
   procedural twilight sky with stars, aurora and sun, and a 512 px code-painted texture atlas.
+  Optical blocks carry faceted crystal cores, hard-light bridges draw an energy grid, and the
+  held-block viewmodel, target highlight and placement ghost are rendered in the same pass.
 - **Audio**: WebAudio wind, pad, stone crunches, spectrum chimes and a bridge chord.
 
 ## Verify the hand-in
@@ -76,6 +84,13 @@ external assets: every texture and sound is generated in code.
 ```bash
 mkdir -p out
 MAKEFUN_OUTPUT_DIR=out node main.ts
+```
+
+For the interactive checks (strafing, diagonal movement, hotbar keys and wheel, RMB placement,
+R rotation, LMB mining, the sensitivity slider and pointer-lock look), start the server and run:
+
+```bash
+node tools/playtest.mjs   # set CHROME=/path/to/chrome if it is not the cached Playwright build
 ```
 
 `main.ts` is deterministic and runs the real game code headlessly: it generates the world,
