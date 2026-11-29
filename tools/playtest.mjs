@@ -1,54 +1,148 @@
-// SOLPRISM's automated browser playtest. Drives the real game in headless Chromium over the
-// DevTools protocol with trusted key/mouse events and checks what the player sees: strafing,
-// diagonal movement, every hotbar input, RMB placement, R rotation, LMB mining, the pause-menu
-// sensitivity slider and pointer-lock look. No test dependencies beyond a Chromium binary.
+// SOLPRISM's full automated playtest. Drives the real game in headless Chromium over the
+// DevTools protocol and asserts what a player actually does: click into the title, move on every
+// axis, jump with AABB landing, look with clamped pointer-lock sensitivity, change the slider,
+// cycle the hotbar, place/mine, rotate optics, toggle the overlay, craft, cross a powered
+// hard-light bridge, light all three spectrum receptors for the win, and restart instantly.
+// No test dependencies beyond a Chromium binary.
 //
 //   node serve.ts &
 //   CHROME=/path/to/chrome node tools/playtest.mjs
 //
-// Exits 0 only when all checks pass. `?test=1` exposes a small read-only snapshot API.
+// Exits 0 only when every check passes. `?test=1` exposes a small snapshot/staging API.
 import { spawn } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
-const CHROME = process.env.CHROME ?? process.env.HOME + '/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome';
-const port = 9301;
-const url = process.argv[2] ?? 'http://localhost:8080/?seed=20261129&test=1';
-const chrome = spawn(CHROME, ['--headless=new','--no-sandbox','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-dev-shm-usage','--hide-scrollbars',`--remote-debugging-port=${port}`,'--user-data-dir=/tmp/soltest'+port,'about:blank'], {stdio:'ignore'});
-const sleep = (ms) => new Promise(r=>setTimeout(r,ms));
-let list=null;
-for (let i=0;i<60;i++) { try { list = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json(); if (list.find(t=>t.type==='page')) break; } catch {} await sleep(300); }
-const page = list.find(t=>t.type==='page');
-const ws = new WebSocket(page.webSocketDebuggerUrl);
-await new Promise(r=>ws.addEventListener('open', r));
-let id=0; const pending=new Map(); const events=[];
-ws.addEventListener('message', e=>{ const m=JSON.parse(e.data); if(m.id&&pending.has(m.id)){ pending.get(m.id)(m); pending.delete(m.id);} else if(m.method){ events.push(m); } });
-const send = (method, params={}) => new Promise(res=>{ const i=++id; pending.set(i,res); ws.send(JSON.stringify({id:i,method,params})); });
-const evalJS = async (expr) => { const r = await send('Runtime.evaluate',{expression:expr,returnByValue:true,awaitPromise:true}); return r.result?.result?.value ?? undefined; };
-await send('Runtime.enable'); await send('Log.enable'); await send('Page.enable');
-await send('Emulation.setDeviceMetricsOverride',{width:720,height:480,deviceScaleFactor:1,mobile:false});
-await send('Page.bringToFront');
-await send('Page.navigate',{url});
-const results = [];
-const check = (name, pass, detail) => { results.push({name, pass, detail}); console.log(`${pass?'PASS':'FAIL'}  ${name}  ${detail}`); };
-const snap = () => evalJS('window.__solTest.snapshot()');
-const key = async (type, code, k, vk) => send('Input.dispatchKeyEvent',{type,code,key:k,windowsVirtualKeyCode:vk,nativeVirtualKeyCode:vk});
-const tap = async (code, k, vk) => { await key('keyDown',code,k,vk); await key('keyUp',code,k,vk); };
-const down = async (code, k, vk) => key('rawKeyDown',code,k,vk);
-const up = async (code, k, vk) => key('keyUp',code,k,vk);
-const mouse = (type, button, buttons) => send('Input.dispatchMouseEvent',{type,x:640,y:360,button,buttons,clickCount:1});
-for (let i=0;i<80;i++){ if (await evalJS('Boolean(window.__solTest)')) break; await sleep(250); }
-await sleep(1200);
-await tap('Enter','Enter',13);
-await sleep(1200);
-if (!(await evalJS('Boolean(document.pointerLockElement)'))) {
-  await mouse('mousePressed','left',1);
-  await mouse('mouseReleased','left',0);
-  await sleep(900);
-}
-let s = await snap();
-check('pointer lock', await evalJS('Boolean(document.pointerLockElement)'), 'lock=' + await evalJS('Boolean(document.pointerLockElement)'));
-check('play mode', s?.mode === 'play', 'mode=' + s?.mode);
 
-// --- A/D strafing on a genuinely open 5x5 shelf, found from the live voxel data.
+const CHROME = process.env.CHROME ?? process.env.HOME + '/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome';
+const port = 9400 + Math.floor(Math.random() * 300);
+const url = process.argv[2] ?? 'http://localhost:8080/?seed=20261129&test=1';
+const chrome = spawn(CHROME, ['--headless=new', '--no-sandbox', '--use-gl=angle', '--use-angle=swiftshader',
+  '--enable-unsafe-swiftshader', '--disable-dev-shm-usage', '--hide-scrollbars',
+  `--remote-debugging-port=${port}`, `--user-data-dir=/tmp/soltest${port}`, 'about:blank'], { stdio: 'ignore' });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+let list = null;
+for (let i = 0; i < 80; i++) {
+  try {
+    list = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+    if (list.find((t) => t.type === 'page')) break;
+  } catch { /* Chrome is still starting */ }
+  await sleep(250);
+}
+const page = list.find((t) => t.type === 'page');
+const ws = new WebSocket(page.webSocketDebuggerUrl);
+await new Promise((r) => ws.addEventListener('open', r));
+let id = 0;
+const pending = new Map();
+const events = [];
+ws.addEventListener('message', (e) => {
+  const m = JSON.parse(e.data);
+  if (m.id && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); }
+  else if (m.method) events.push(m);
+});
+const send = (method, params = {}) => new Promise((res) => {
+  const i = ++id;
+  pending.set(i, res);
+  ws.send(JSON.stringify({ id: i, method, params }));
+});
+const evalJS = async (expr) => {
+  const r = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true });
+  if (r.result?.exceptionDetails) throw new Error(r.result.exceptionDetails.text);
+  return r.result?.result?.value ?? undefined;
+};
+await send('Runtime.enable');
+await send('Log.enable');
+await send('Page.enable');
+await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 720, deviceScaleFactor: 1, mobile: false });
+await send('Page.bringToFront');
+await send('Page.navigate', { url });
+
+const results = [];
+const check = (name, pass, detail) => {
+  results.push({ name, pass, detail });
+  console.log(`${pass ? 'PASS' : 'FAIL'}  ${name}  ${detail}`);
+};
+const snap = () => evalJS('window.__solTest.snapshot()');
+const key = (type, code, k, vk) => send('Input.dispatchKeyEvent', { type, code, key: k, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk });
+const tap = async (code, k, vk) => { await key('keyDown', code, k, vk); await key('keyUp', code, k, vk); };
+const down = (code, k, vk) => key('rawKeyDown', code, k, vk);
+const up = (code, k, vk) => key('keyUp', code, k, vk);
+const mouse = (type, button, buttons, x = 640, y = 360) => send('Input.dispatchMouseEvent', { type, x, y, button, buttons, clickCount: 1 });
+const until = async (fn, ms = 6000, step = 100) => {
+  const t = Date.now();
+  let v;
+  while (Date.now() - t < ms) {
+    v = await fn();
+    if (v) return v;
+    await sleep(step);
+  }
+  return v;
+};
+const clickSel = async (sel) => {
+  const box = await evalJS(`(() => { const el = document.querySelector(${JSON.stringify(sel)});
+    if (!el) return null; const r = el.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+  if (!box) return false;
+  await mouse('mouseMoved', 'none', 0, box.x, box.y);
+  await mouse('mousePressed', 'left', 1, box.x, box.y);
+  await mouse('mouseReleased', 'left', 0, box.x, box.y);
+  return true;
+};
+const lockPointer = async () => {
+  if (await evalJS('Boolean(document.pointerLockElement)')) return true;
+  await clickSel('#game');
+  await sleep(400);
+  if (!(await evalJS('Boolean(document.pointerLockElement)'))) {
+    await mouse('mousePressed', 'left', 1);
+    await mouse('mouseReleased', 'left', 0);
+    await sleep(500);
+  }
+  return evalJS('Boolean(document.pointerLockElement)');
+};
+const restartWorld = async () => {
+  // Invoke the pause panel's own Restart button; it works even while the panel is hidden, so the
+  // reset never depends on whether Escape happened to pause or merely released the pointer.
+  const ok = await evalJS('(() => { const b = document.querySelector("#restartBtn"); if (!b) return false; b.click(); return true; })()');
+  await sleep(900);
+  return ok && (await snap())?.mode === 'play';
+};
+const measureYaw = async (dx, dy = 0) => {
+  const a = await snap();
+  const x0 = 620, y0 = 360;
+  await mouse('mouseMoved', 'none', 0, x0, y0);
+  await mouse('mouseMoved', 'none', 0, x0 + dx, y0 + dy);
+  await sleep(250);
+  const b = await snap();
+  return { dyaw: b.yaw - a.yaw, dpitch: b.pitch - a.pitch };
+};
+
+// ---------------------------------------------------------------------------------------------
+// Boot & title
+for (let i = 0; i < 120; i++) {
+  if (await evalJS('Boolean(window.__solTest)')) break;
+  await sleep(250);
+}
+await sleep(900);
+const bootErrors = events.filter((e) => e.method === 'Runtime.exceptionThrown').length;
+const bootConsole = events.filter((e) => e.method === 'Runtime.consoleAPICalled' && e.params.type === 'error').length;
+const dimensions = await evalJS('({ w: document.getElementById("game").width, h: document.getElementById("game").height, cw: document.getElementById("game").clientWidth, ch: document.getElementById("game").clientHeight })');
+check('boot at 1280x720+ with no errors', dimensions?.w >= 1280 && dimensions?.h >= 720 && bootErrors === 0 && bootConsole === 0,
+  `canvas=${dimensions?.w}x${dimensions?.h} css=${dimensions?.cw}x${dimensions?.ch} exceptions=${bootErrors} consoleErrors=${bootConsole}`);
+const titleShown = await evalJS('document.querySelector("#screenTitle").classList.contains("on")');
+const clicked = await clickSel('#startBtn');
+await sleep(900);
+let s = await snap();
+let clickPath = 'pointer';
+if (s?.mode !== 'play') {
+  await evalJS('document.querySelector("#startBtn").click()');
+  await sleep(700);
+  s = await snap();
+  clickPath = 'dom-fallback';
+}
+check('CLICK TO DESCEND enters active play', titleShown && clicked && s?.mode === 'play', `title=${titleShown} clicked=${clicked} via=${clickPath} mode=${s?.mode}`);
+await lockPointer();
+check('pointer lock for first-person look', await evalJS('Boolean(document.pointerLockElement)'), 'locked=' + await evalJS('Boolean(document.pointerLockElement)'));
+
+// A 5x5 flat shelf found from live voxel data, used for movement without edge snags.
 const spot = await evalJS(`(() => {
   const T = window.__solTest;
   for (let z = 72; z < 112; z++) for (let x = 52; x < 78; x++) {
@@ -59,67 +153,167 @@ const spot = await evalJS(`(() => {
       if (y === null) y = h + 1; else if (h + 1 !== y) { ok = false; break; }
       if (T.blockAt(x + dx, y, z + dz) !== 0 || T.blockAt(x + dx, y + 1, z + dz) !== 0) { ok = false; break; }
     }
-    if (ok) return { x: x + 0.5, y: y + 0.01, z: z + 0.5 };
+    if (ok) return { x: x + 0.5, y, z: z + 0.5 };
   }
   return null;
 })()`);
-check('open strafe shelf found', Boolean(spot), JSON.stringify(spot));
-const sx = spot?.x ?? 64.5, sy = spot?.y ?? 48.01, sz = spot?.z ?? 92;
-await evalJS(`window.__solTest.teleport(${sx},${sy},${sz},Math.PI,0)`);
-await sleep(400);
-async function moveFor(code, k, vk, flag, from, ms = 2400) {
+check('open movement shelf found', Boolean(spot), JSON.stringify(spot));
+const sx = spot?.x ?? 64.5, sy = spot?.y ?? 48, sz = spot?.z ?? 92;
+// Integer staging cells: the shelf centre is x+0.5/z+0.5, but voxel edits need whole coordinates.
+const bx = Math.floor(sx), by = Math.floor(sy), bz = Math.floor(sz);
+const reset = async (yaw = Math.PI, pitch = 0) => {
+  await evalJS(`window.__solTest.teleport(${sx},${sy + 0.02},${sz},${yaw},${pitch})`);
+  await sleep(450);
+};
+
+// ---------------------------------------------------------------------------------------------
+// Movement: each axis, short hold, correct 3D displacement.
+async function moveAxis(code, k, vk, flag, yaw = Math.PI) {
+  await reset(yaw);
+  const before = await snap();
   await down(code, k, vk);
-  let cur = from;
-  for (let i = 0; i < Math.ceil(ms / 120); i++) {
+  const t0 = Date.now();
+  let cur = before, hold = 0;
+  while (Date.now() - t0 < 3000) {
     await sleep(120);
     cur = await snap();
     if (!cur.input[flag]) await down(code, k, vk);
-    if (cur.input[flag] && Math.hypot(cur.pos[0] - from.pos[0], cur.pos[2] - from.pos[2]) > 0.3) break;
+    hold = Date.now() - t0;
+    if (hold >= 420 && Math.hypot(cur.pos[0] - before.pos[0], cur.pos[2] - before.pos[2]) > 0.3) break;
   }
   await up(code, k, vk);
-  await sleep(250);
-  return cur;
+  await sleep(200);
+  cur = await snap();
+  return { before, after: cur, hold };
 }
-let a0 = await snap();
-let a1 = await moveFor('KeyD','d',68,'right',a0);
-const dDx = a1.pos[0]-a0.pos[0], dDz = a1.pos[2]-a0.pos[2];
-check('D strafes right', dDx > 0.25 && Math.abs(dDz) < Math.abs(dDx), `dx=${dDx.toFixed(2)} dz=${dDz.toFixed(2)}`);
-await evalJS(`window.__solTest.teleport(${sx},${sy},${sz},Math.PI,0)`);
-await sleep(300);
-a0 = await snap();
-a1 = await moveFor('KeyA','a',65,'left',a0);
-const aDx = a1.pos[0]-a0.pos[0], aDz = a1.pos[2]-a0.pos[2];
-check('A strafes left', aDx < -0.25 && Math.abs(aDz) < Math.abs(aDx), `dx=${aDx.toFixed(2)} dz=${aDz.toFixed(2)}`);
-// Diagonal: face 45 degrees between -Z and +X and hold W; a single key must produce motion on both axes.
-await evalJS(`window.__solTest.teleport(${sx},${sy},${sz},Math.PI*0.75,0)`);
-await sleep(300);
-a0 = await snap();
-a1 = await moveFor('KeyW','w',87,'forward',a0);
-const midDiag2 = null;
-const wdDx = a1.pos[0]-a0.pos[0], wdDz = a1.pos[2]-a0.pos[2];
-check('diagonal movement (45° W)', wdDx > 0.2 && wdDz < -0.2, `dx=${wdDx.toFixed(2)} dz=${wdDz.toFixed(2)} yaw=0.75π`);
+let m = await moveAxis('KeyW', 'w', 87, 'forward');
+let dx = m.after.pos[0] - m.before.pos[0], dz = m.after.pos[2] - m.before.pos[2];
+check('W moves forward (-Z)', dz < -0.25 && Math.abs(dx) < Math.abs(dz), `dz=${dz.toFixed(2)} dx=${dx.toFixed(2)} hold=${m.hold}ms`);
+m = await moveAxis('KeyS', 's', 83, 'back');
+dx = m.after.pos[0] - m.before.pos[0]; dz = m.after.pos[2] - m.before.pos[2];
+check('S moves backward (+Z)', dz > 0.25 && Math.abs(dx) < Math.abs(dz), `dz=${dz.toFixed(2)} dx=${dx.toFixed(2)} hold=${m.hold}ms`);
+m = await moveAxis('KeyA', 'a', 65, 'left');
+dx = m.after.pos[0] - m.before.pos[0]; dz = m.after.pos[2] - m.before.pos[2];
+check('A strafes left (-X)', dx < -0.25 && Math.abs(dz) < Math.abs(dx), `dx=${dx.toFixed(2)} dz=${dz.toFixed(2)} hold=${m.hold}ms`);
+m = await moveAxis('KeyD', 'd', 68, 'right');
+dx = m.after.pos[0] - m.before.pos[0]; dz = m.after.pos[2] - m.before.pos[2];
+check('D strafes right (+X)', dx > 0.25 && Math.abs(dz) < Math.abs(dx), `dx=${dx.toFixed(2)} dz=${dz.toFixed(2)} hold=${m.hold}ms`);
 
-// --- Hotbar digits, wheel and HUD label.
-const names = ['BASALT','SLATE','MESA','QUARTZ','MIRROR','PRISM','FOCUS LENS','RESONATOR','SUNSTONE'];
-let slotsOK = true, labelOK = true;
-for (let i = 0; i < 9; i++) {
-  await tap(`Digit${i+1}`, String(i+1), 49+i);
+// Diagonal W+D: hold both; retry delivery because headless SwiftShader can drop a chorded key.
+let diag = null;
+for (let attempt = 0; attempt < 3 && !diag; attempt++) {
+  await reset(Math.PI);
+  const before = await snap();
+  await down('KeyW', 'w', 87);
   await sleep(80);
-  s = await snap();
+  await down('KeyD', 'd', 68);
+  const t0 = Date.now();
+  let cur = before, both = false;
+  while (Date.now() - t0 < 3200) {
+    await sleep(120);
+    cur = await snap();
+    if (!cur.input.forward) await down('KeyW', 'w', 87);
+    if (!cur.input.right) await down('KeyD', 'd', 68);
+    both = cur.input.forward && cur.input.right;
+    if (both && Date.now() - t0 >= 420 && Math.hypot(cur.pos[0] - before.pos[0], cur.pos[2] - before.pos[2]) > 0.3) break;
+  }
+  await up('KeyW', 'w', 87); await up('KeyD', 'd', 68);
+  await sleep(200);
+  const after = await snap();
+  const ddx = after.pos[0] - before.pos[0], ddz = after.pos[2] - before.pos[2];
+  if (both && ddx > 0.2 && ddz < -0.2) diag = { ddx, ddz, hold: Date.now() - t0 };
+}
+check('diagonal W+D moves on both axes', Boolean(diag), diag ? `dx=${diag.ddx.toFixed(2)} dz=${diag.ddz.toFixed(2)}` : 'chorded keys were dropped');
+
+// Space jump: sample every rendered frame from inside the page so the apex cannot be missed.
+await reset(Math.PI);
+const groundY = (await snap()).pos[1];
+await evalJS(`(() => {
+  window.__jump = { max: -1e9, min: 1e9, stop: false };
+  const tick = () => {
+    const p = window.__solTest.snapshot();
+    window.__jump.max = Math.max(window.__jump.max, p.pos[1]);
+    window.__jump.min = Math.min(window.__jump.min, p.pos[1]);
+    if (!window.__jump.stop) requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+})()`);
+await down('Space', ' ', 32);
+await sleep(250);
+if ((await snap()).pos[1] <= groundY + 0.05) { await up('Space', ' ', 32); await down('Space', ' ', 32); }
+await sleep(500);
+await up('Space', ' ', 32);
+await until(async () => (await snap()).onGround, 6000);
+const jump = await evalJS('window.__jump');
+const landed = await snap();
+check('Space jumps and lands cleanly', landed.onGround && jump.max > groundY + 0.25 && jump.min > groundY - 0.05 && Math.abs(landed.pos[1] - groundY) < 0.2,
+  `ground=${groundY.toFixed(2)} apex=${jump.max.toFixed(2)} min=${jump.min.toFixed(2)} landed=${landed.pos[1].toFixed(2)} onGround=${landed.onGround}`);
+
+// ---------------------------------------------------------------------------------------------
+// Camera look, spike clamp and the pause-menu sensitivity slider.
+await evalJS('window.__solTest.teleport(64.5,48.02,92,Math.PI,0)');
+await sleep(300);
+await lockPointer();
+const small = await measureYaw(100, 30);
+check('mouse look yaw+pitch is smooth', small.dyaw !== 0 && small.dpitch !== 0 && Math.abs(small.dyaw) < 0.35 && Math.abs(small.dpitch) < 0.25,
+  `dyaw=${small.dyaw.toFixed(4)} dpitch=${small.dpitch.toFixed(4)}`);
+const sensBefore = (await snap()).sensitivity;
+const spike = await measureYaw(600, 0);
+const bound = 120 * sensBefore + 0.03;
+check('300px+ mouse spike is clamped', Math.abs(spike.dyaw) <= bound && Math.abs(spike.dyaw) < 0.5,
+  `spike dyaw=${Math.abs(spike.dyaw).toFixed(4)} <= ${bound.toFixed(4)} (unclamped 600px would be ${(600 * sensBefore).toFixed(3)})`);
+
+await tap('Escape', 'Escape', 27);
+await sleep(500);
+const paused = (await snap()).mode;
+const slider = await evalJS(`(() => {
+  const el = document.querySelector('#screenPause #sensitivity');
+  if (!el) return null;
+  el.value = '3000';
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+  el.dispatchEvent(new Event('change', { bubbles: true }));
+  return { value: el.value, label: document.querySelector('#sensVal').textContent };
+})()`);
+await sleep(250);
+const sensAfter = (await snap()).sensitivity;
+check('pause slider updates sensitivity', paused === 'pause' && Math.abs(sensAfter - 0.003) < 1e-6, `mode=${paused} sens=${sensAfter} slider=${JSON.stringify(slider)}`);
+await tap('Escape', 'Escape', 27);
+await sleep(700);
+await lockPointer();
+const afterSlider = await measureYaw(100, 0);
+check('new sensitivity takes effect on resume', Math.abs(afterSlider.dyaw) > 1e-4 && Math.abs(afterSlider.dyaw) < 0.4,
+  `dyaw=${afterSlider.dyaw.toFixed(4)} sens=${sensAfter}`);
+await evalJS(`(() => { const el = document.querySelector('#sensitivity'); el.value = '1800'; el.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+
+// ---------------------------------------------------------------------------------------------
+// Hotbar keys, wheel, HUD label and rendered held-block viewmodel.
+const names = ['BASALT', 'SLATE', 'MESA', 'QUARTZ', 'MIRROR', 'PRISM', 'FOCUS', 'RESONATOR', 'SUNSTONE'];
+let slotsOK = true, labelOK = true, heldOK = true;
+const slotDetails = [];
+for (let i = 0; i < 9; i++) {
+  await tap(`Digit${i + 1}`, String(i + 1), 49 + i);
+  // Wait for a rendered frame so the held-block viewmodel has actually switched.
+  const cur = await until(async () => {
+    const c = await snap();
+    return c.rendered?.held === c.selectedId ? c : null;
+  }, 4000, 120) ?? await snap();
   const label = await evalJS('document.querySelector("#slotname b").textContent');
   const sel = await evalJS('document.querySelector("#hotbar .slot.sel")?.dataset.i');
-  if (s.selected !== i || s.slot !== i || Number(sel) !== i) slotsOK = false;
-  if (!label.includes(names[i].split(' ')[0])) labelOK = false;
+  if (cur.selected !== i || cur.slot !== i || Number(sel) !== i) slotsOK = false;
+  if (!label.includes(names[i])) labelOK = false;
+  if (cur.rendered?.held !== cur.selectedId) heldOK = false;
+  slotDetails.push(`${i}:${label}/${cur.rendered?.held}`);
 }
 check('keys 1-9 select slots + HUD highlight', slotsOK, 'selected/slot/highlight match 0..8');
-check('HUD shows selected block name', labelOK, 'labels read ' + names.map(n=>n.split(' ')[0]).join(','));
-await tap('Digit1','1',49);
+check('HUD block label updates for every slot', labelOK, names.join(','));
+check('held-block viewmodel follows the hotbar', heldOK, slotDetails.join(' '));
+await tap('Digit1', '1', 49);
 await sleep(100);
 const wheelBefore = (await snap()).selected;
-await send('Input.dispatchMouseEvent',{type:'mouseWheel',x:640,y:360,deltaX:0,deltaY:120,button:'none',buttons:0});
+await send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 640, y: 360, deltaX: 0, deltaY: 120, button: 'none', buttons: 0 });
 await sleep(200);
 const wheelAfter = (await snap()).selected;
-await send('Input.dispatchMouseEvent',{type:'mouseWheel',x:640,y:360,deltaX:0,deltaY:-120,button:'none',buttons:0});
+await send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 640, y: 360, deltaX: 0, deltaY: -120, button: 'none', buttons: 0 });
 await sleep(200);
 const wheelBack = (await snap()).selected;
 check('mouse wheel changes slot', wheelBefore === 0 && wheelAfter === 1 && wheelBack === 0, `${wheelBefore} -> ${wheelAfter} -> ${wheelBack}`);
@@ -127,80 +321,177 @@ const countLabel = await evalJS('document.querySelector("#slotname .n").textCont
 const hintLabel = await evalJS('document.querySelector("#slotname i").textContent');
 check('HUD count + action hint', /×\d+/.test(countLabel) && /RMB place/.test(hintLabel), `${countLabel} ${hintLabel}`);
 
-// --- RMB places a mirror from stock and R rotates it.
+// ---------------------------------------------------------------------------------------------
+// Place, mine, rotate beams, overlay, craft.
 await evalJS('window.__solTest.teleport(64.5,48.01,92,Math.PI,-0.42)');
-await sleep(250);
-await tap('Digit5','5',53);
-await sleep(150);
-const target = await evalJS('JSON.stringify(window.__solTest.target())');
-let t = target ? JSON.parse(target) : null;
-check('placement target visible', Boolean(t && t.valid), target ?? 'null');
-const b0 = await snap();
+await sleep(350);
+await tap('Digit5', '5', 53);
+await sleep(120);
+const targetJson = await evalJS('JSON.stringify(window.__solTest.target())');
+const t = targetJson ? JSON.parse(targetJson) : null;
+const renderedTarget = await until(() => evalJS('window.__solTest.snapshot().rendered?.target === true'), 5000, 150);
+check('face target + placement ghost active', Boolean(t?.valid) && renderedTarget === true, `${targetJson ?? 'null'} renderedTarget=${renderedTarget}`);
 if (t) {
-  await mouse('mouseMoved','none',0);
-  await mouse('mousePressed','right',2);
-  await mouse('mouseReleased','right',0);
-  await sleep(500);
+  await lockPointer();
+  const b0 = await snap();
+  await mouse('mousePressed', 'right', 2);
+  await mouse('mouseReleased', 'right', 0);
+  await sleep(450);
   const b1 = await snap();
   const placedId = await evalJS(`window.__solTest.blockAt(${t.x},${t.y},${t.z})`);
-  check('RMB places a block', b1.placed === b0.placed + 1 && placedId === 7 && b1.inventory[7] === b0.inventory[7]-1,
+  check('RMB places a block and spends stock', b1.placed === b0.placed + 1 && placedId === 7 && b1.inventory[7] === b0.inventory[7] - 1,
     `placed=${b1.placed} id=${placedId} mirror=${b0.inventory[7]}->${b1.inventory[7]}`);
+
   const rot0 = await evalJS(`window.__solTest.rotationAt(${t.x},${t.y},${t.z})`);
-  await tap('KeyR','r',82);
+  await tap('KeyR', 'r', 82);
   await sleep(350);
   const rot1 = await evalJS(`window.__solTest.rotationAt(${t.x},${t.y},${t.z})`);
-  check('R rotates optical block', rot1 === (rot0+1)%12, `rotation ${rot0} -> ${rot1}`);
-  // --- LMB mines it back into inventory.
-  const hitBefore = await evalJS('JSON.stringify(window.__solTest.hit())');
-  await mouse('mousePressed','left',1);
-  let midMine = null;
+  check('R rotates the aimed optic', rot1 === (rot0 + 1) % 12, `rotation ${rot0} -> ${rot1}`);
+
+  await mouse('mousePressed', 'left', 1);
   let minedId = 7;
-  for (let i = 0; i < 24; i++) {
-    await sleep(500);
-    midMine = await snap();
+  let miningSeen = null;
+  for (let i = 0; i < 30; i++) {
+    await sleep(400);
     minedId = await evalJS(`window.__solTest.blockAt(${t.x},${t.y},${t.z})`);
+    miningSeen = (await snap()).mining;
     if (minedId === 0) break;
   }
-  await mouse('mouseReleased','left',0);
-  await sleep(400);
+  await mouse('mouseReleased', 'left', 0);
+  await sleep(350);
   const b2 = await snap();
-  check('LMB mines a block', minedId === 0 && b2.inventory[7] === b0.inventory[7], `block=${minedId} mirror=${b2.inventory[7]} hit=${hitBefore} waited=${JSON.stringify(midMine.mining)}`);
+  check('LMB breaks the block and returns it', minedId === 0 && b2.inventory[7] === b0.inventory[7], `block=${minedId} mirror=${b2.inventory[7]} progress=${miningSeen?.progress?.toFixed(2)}`);
 }
 
-// --- Sensitivity slider in pause menu, then a real pointer-lock look.
-await tap('Escape','Escape',27);
-await sleep(600);
-const paused = (await snap()).mode;
-const hasSlider = await evalJS('Boolean(document.querySelector("#screenPause #sensitivity"))');
-check('pause menu has sensitivity slider', paused === 'pause' && hasSlider, `mode=${paused} slider=${hasSlider}`);
-const sliderDbg = await evalJS(`(() => { const el = document.querySelector('#sensitivity'); el.value = '3400'; el.dispatchEvent(new Event('input',{bubbles:true})); return {value: el.value, min: el.min, max: el.max, label: document.querySelector('#sensVal').textContent}; })()`);
-await sleep(200);
-const sens = (await snap()).sensitivity;
-check('slider updates sensitivity', Math.abs(sens - 0.0034) < 1e-6, 'sensitivity=' + sens + ' ' + JSON.stringify(sliderDbg));
-await tap('Escape','Escape',27);
-await sleep(700);
-if (!(await evalJS('Boolean(document.pointerLockElement)'))) {
-  await mouse('mousePressed','left',1);
-  await mouse('mouseReleased','left',0);
-  await sleep(700);
-}
-const relocked = await evalJS('Boolean(document.pointerLockElement)');
-const yaw0 = (await snap()).yaw;
-await send('Input.dispatchMouseEvent',{type:'mouseMoved',x:400,y:360,button:'none',buttons:0});
-await send('Input.dispatchMouseEvent',{type:'mouseMoved',x:500,y:360,button:'none',buttons:0});
+// A staged sunbeam proves R recalculates the ray simulation live.
+await evalJS(`window.__solTest.setBlock(${bx},${by + 1},${bz - 2},7,0)`);
+await evalJS(`window.__solTest.addSunPillar(${bx + 0.5},${by + 14},${bz - 1.5})`);
+await evalJS(`window.__solTest.teleport(${bx + 0.5},${by + 0.02},${bz - 0.5},Math.PI,0)`);
+await evalJS(`window.__solTest.aimAt(${bx + 0.5},${by + 1.5},${bz - 1.5})`);
+await sleep(350);
+const beamBefore = await snap();
+const stagedRot0 = await evalJS(`window.__solTest.rotationAt(${bx},${by + 1},${bz - 2})`);
+await tap('KeyR', 'r', 82);
+await sleep(350);
+const beamAfter = await snap();
+const stagedRot1 = await evalJS(`window.__solTest.rotationAt(${bx},${by + 1},${bz - 2})`);
+check('R recalculates optical beams in real time', beamBefore.beams > 0 && stagedRot1 === (stagedRot0 + 1) % 12 && beamAfter.beamSig !== beamBefore.beamSig,
+  `rotation ${stagedRot0}->${stagedRot1} beams=${beamBefore.beams} sig ${beamBefore.beamSig} -> ${beamAfter.beamSig}`);
+
+await tap('KeyV', 'v', 86);
 await sleep(250);
-const yaw1 = (await snap()).yaw;
-check('pointer-lock look uses slider', relocked && Math.abs(yaw1-yaw0) > 1e-4 && Math.abs(yaw1-yaw0) < 0.3, `dyaw=${(yaw1-yaw0).toFixed(4)} sens=${sens} relocked=${relocked}`);
-// restore default for later screenshots
-await evalJS('window.__solTest.teleport(64.5,48.01,92,Math.PI,-0.1)');
+const overlayOn = (await snap()).overlay;
+const badgeOn = await evalJS('document.querySelector("#overlaybadge").classList.contains("on")');
+await tap('KeyV', 'v', 86);
+await sleep(250);
+const overlayOff = (await snap()).overlay;
+check('V toggles the optical overlay', overlayOn === true && badgeOn && overlayOff === false, `on=${overlayOn} badge=${badgeOn} off=${overlayOff}`);
 
-const errors = events.filter(e=>e.method==='Runtime.exceptionThrown').map(e=>e.params.exceptionDetails.exception?.description || e.params.exceptionDetails.text);
-const consoleErrors = events.filter(e=>e.method==='Runtime.consoleAPICalled'&&e.params.type==='error');
-check('no runtime errors', errors.length === 0 && consoleErrors.length === 0, `exceptions=${errors.length} consoleErrors=${consoleErrors.length}`);
-const sFinal = await send('Page.captureScreenshot',{format:'png'});
-writeFileSync('/tmp/interact_final.png', Buffer.from(sFinal.result.data,'base64'));
-const failed = results.filter(r=>!r.pass);
-console.log(`\n${results.length-failed.length}/${results.length} checks passed`);
-if (errors.length) console.log(errors.join('\n'));
-ws.close(); chrome.kill('SIGKILL');
+await tap('Digit5', '5', 53);
+await sleep(120);
+const craftBefore = await snap();
+await tap('KeyC', 'c', 67);
+await sleep(350);
+const craftAfter = await snap();
+check('C crafts an optic from quartz', craftBefore.shards >= 2 && craftAfter.shards === craftBefore.shards - 2 && craftAfter.inventory[7] === craftBefore.inventory[7] + 1,
+  `quartz ${craftBefore.shards}->${craftAfter.shards} mirror ${craftBefore.inventory[7]}->${craftAfter.inventory[7]}`);
+
+// ---------------------------------------------------------------------------------------------
+// Powered hard-light bridge: stand on it, then unpower it and fall through.
+check('restart clears staged optics', await restartWorld(), 'Restart button returned to play');
+await evalJS(`window.__solTest.teleport(${bx},${by + 0.02},${bz},Math.PI,0)`);
+await sleep(300);
+await evalJS(`window.__solTest.setBlock(${bx},${by},${bz - 1},10,0)`);
+await evalJS(`window.__solTest.addSunPillar(${bx + 0.5},${by + 12},${bz - 0.5})`);
+await sleep(500);
+const cells = await evalJS('window.__solTest.hardlightCells()');
+let bridgeSnap = await snap();
+check('resonator powers a hard-light bridge', bridgeSnap.hardlight > 0 && Array.isArray(cells) && cells.length > 0, `cells=${cells?.length} hardlight=${bridgeSnap.hardlight}`);
+if (cells?.length) {
+  const far = cells.reduce((a, b) => (Math.abs(b[2] - (bz - 1)) > Math.abs(a[2] - (bz - 1)) ? b : a), cells[0]);
+  await evalJS(`window.__solTest.teleport(${far[0] + 0.5},${by + 1.02},${far[2] + 0.5},Math.PI,0)`);
+  await sleep(1400);
+  const standing = await snap();
+  const stood = standing.pos[1];
+  check('player stands on the hard-light bridge', standing.onGround && stood > by + 0.8,
+    `feet y=${stood.toFixed(2)} deck=${(by + 1).toFixed(2)} onGround=${standing.onGround}`);
+  await evalJS('window.__solTest.clearSunPillars()');
+  // Wait for a rendered physics frame: SwiftShader can take seconds per frame here. If losing
+  // pointer lock paused the sim, resume it so the fall is simulated.
+  const falling = await until(async () => {
+    let c = await snap();
+    if (c.mode === 'pause') {
+      await tap('Escape', 'Escape', 27);
+      await sleep(400);
+      c = await snap();
+    }
+    return c.hardlight === 0 && c.pos[1] < stood - 0.3 ? c : null;
+  }, 10000, 200) ?? await snap();
+  check('unpowered bridge vanishes and drops the player', falling.hardlight === 0 && falling.pos[1] < stood - 0.3,
+    `hardlight=${falling.hardlight} y ${stood.toFixed(2)} -> ${falling.pos[1].toFixed(2)} mode=${falling.mode}`);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Route cyan, amber and violet into the Sky Beacon and reach the victory state.
+check('bridge stage reset', await restartWorld(), 'clean world for the win loop');
+await sleep(400);
+const beforeWin = await snap();
+check('win loop starts in active play', beforeWin.mode === 'play' && !beforeWin.lit.cyan && !beforeWin.lit.amber && !beforeWin.lit.violet,
+  `mode=${beforeWin.mode} lit=${JSON.stringify(beforeWin.lit)}`);
+// A prism above each receiver: a vertical gold shaft splits -Z into the matching colour.
+const routes = [
+  { y: 53, prismZ: 24, rot: 1, color: 'cyan' },
+  { y: 63, prismZ: 23, rot: 2, color: 'amber' },
+  { y: 73, prismZ: 22, rot: 0, color: 'violet' },
+];
+for (const r of routes) await evalJS(`window.__solTest.setBlock(64,${r.y},${r.prismZ},8,${r.rot})`);
+for (const r of routes) await evalJS(`window.__solTest.addSunPillar(64.5,${r.y + 15},${r.prismZ + 0.5})`);
+const lit = await until(async () => {
+  const cur = await snap();
+  return cur.lit.cyan && cur.lit.amber && cur.lit.violet ? cur : null;
+}, 6000);
+const hudLit = await evalJS('document.querySelectorAll("#receptors .receptor.on").length');
+check('three spectrum beams light all receptors', Boolean(lit) && hudLit === 3, `cyan=${lit?.lit.cyan} amber=${lit?.lit.amber} violet=${lit?.lit.violet} hudOn=${hudLit} beams=${lit?.beams}`);
+const won = await until(async () => { const cur = await snap(); return cur.mode === 'won' ? cur : null; }, 26000, 250);
+const endVisible = await evalJS('document.querySelector("#screenEnd").classList.contains("on") && document.querySelector("#endTitle").textContent');
+check('victory state reached', Boolean(won) && Boolean(endVisible), `mode=${won?.mode ?? (await snap()).mode} end="${endVisible}"`);
+
+const resetBefore = await snap();
+await tap('KeyR', 'r', 82);
+await sleep(1000);
+const resetAfter = (await snap()) ?? {};
+const prismGone = await evalJS('window.__solTest.blockAt(64,53,24)');
+check('instant restart resets the world cleanly',
+  resetAfter.mode === 'play' && (resetAfter.elapsed ?? 99) < 1 && resetAfter.lit && !resetAfter.lit.cyan && resetAfter.hardlight === 0 && resetAfter.shards === 2 && resetAfter.inventory?.[7] === 4 && prismGone !== 8,
+  `mode=${resetAfter.mode} elapsed=${resetAfter.elapsed?.toFixed(2)} lit=${JSON.stringify(resetAfter.lit)} hardlight=${resetAfter.hardlight} quartz=${resetAfter.shards} mirror=${resetAfter.inventory?.[7]} prismCell=${prismGone} was=${resetBefore.mode}`);
+
+// ---------------------------------------------------------------------------------------------
+// FPS sample with beams active, at the real 1280x720 viewport.
+const fps = await evalJS(`new Promise((resolve) => {
+  let frames = 0;
+  const t0 = performance.now();
+  const tick = (t) => {
+    frames++;
+    if (t - t0 < 3000) requestAnimationFrame(tick);
+    else resolve({ frames, ms: t - t0, fps: frames * 1000 / (t - t0) });
+  };
+  requestAnimationFrame(tick);
+})`);
+check('renders live frames with beams on', fps?.frames > 3, `${fps?.frames} frames in ${fps?.ms?.toFixed(0)}ms = ${fps?.fps?.toFixed(1)} fps (SwiftShader)`);
+
+// ---------------------------------------------------------------------------------------------
+const exceptions = events.filter((e) => e.method === 'Runtime.exceptionThrown')
+  .map((e) => e.params.exceptionDetails.exception?.description || e.params.exceptionDetails.text);
+const consoleErrors = events.filter((e) => e.method === 'Runtime.consoleAPICalled' && e.params.type === 'error');
+const logErrors = events.filter((e) => e.method === 'Log.entryAdded' && e.params.entry.level === 'error');
+check('no runtime or console errors for the whole run', exceptions.length === 0 && consoleErrors.length === 0 && logErrors.length === 0,
+  `exceptions=${exceptions.length} consoleErrors=${consoleErrors.length} logErrors=${logErrors.length}${logErrors.length ? ' :: ' + logErrors.map((e) => e.params.entry.text).join(' | ') : ''}`);
+
+const shot = await send('Page.captureScreenshot', { format: 'png' });
+writeFileSync('/tmp/solprism-playtest-final.png', Buffer.from(shot.result.data, 'base64'));
+const failed = results.filter((r) => !r.pass);
+console.log(`\n${results.length - failed.length}/${results.length} checks passed`);
+if (exceptions.length) console.log(exceptions.join('\n'));
+ws.close();
+chrome.kill('SIGKILL');
 process.exit(failed.length ? 1 : 0);

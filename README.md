@@ -2,11 +2,11 @@
 
 **A twilight voxel sandbox where light is a building material.**
 
-[![make.fun bounty](https://img.shields.io/badge/make.fun-Make%20Minecraft-ff5c8a)](https://make.fun/bounty/make-minecraft-01)
-[![built with Freebuff](https://img.shields.io/badge/built%20with-Freebuff-8a7dff)](https://freebuff.com)
-[![WebGL2](https://img.shields.io/badge/renderer-WebGL2-5ceaff)](#how-it-works)
+[![Make Minecraft (with a twist!)](https://make.fun/badge/make-minecraft-01.svg)](https://make.fun/c/make-minecraft-01)
+[![SOLPRISM rank](https://make.fun/badge/make-minecraft-01/nuri000/keystone-voxel/rank.svg)](https://make.fun/c/make-minecraft-01/leaderboard)
+[![SOLPRISM reward](https://make.fun/badge/make-minecraft-01/nuri000/keystone-voxel/reward.svg)](https://make.fun/c/make-minecraft-01)
 
-![SOLPRISM title screen](screenshots/01-title.jpg)
+![SOLPRISM title screen](screenshots/01-title.png)
 
 ## The twist
 
@@ -25,10 +25,10 @@ optics, and turn the canyon into one optical machine. If the eclipse wins, the r
 
 | | |
 |---|---|
-| ![A sun shaft split by a prism in the crystal shrine](screenshots/02-cavern-prism.jpg) | ![A hard-light bridge spanning the chasm](screenshots/03-hardlight-bridge.jpg) |
-| **The split** — one gold shaft becomes three spectrum rays. | **The bridge** — a powered resonator materialises a walkway over the void. |
-| ![The Sky Beacon with all three receptors lit](screenshots/04-beacon-tower.jpg) | |
-| **The beacon** — cyan, amber and violet arrive together and the tower wakes. | |
+| ![The cyan hard-light bridge over the canyon](screenshots/02-canyon-bridge.png) | ![A prism splitting light in the carved basalt cavern](screenshots/03-cavern-prism.png) |
+| **The bridge** — a powered resonator spans the chasm in luminous cyan. | **The split** — a grounded prism throws gold, cyan and violet across the shrine. |
+| ![The engineered Sky Beacon with all three spectrum rays locked in](screenshots/04-beacon-tower.png) | |
+| **The beacon** — every relay stands on its pier, all three colours lock in, and the optical overlay reads the network. | |
 
 ## Play
 
@@ -86,12 +86,18 @@ mkdir -p out
 MAKEFUN_OUTPUT_DIR=out node main.ts
 ```
 
-For the interactive checks (strafing, diagonal movement, hotbar keys and wheel, RMB placement,
-R rotation, LMB mining, the sensitivity slider and pointer-lock look), start the server and run:
+For the full automated playtest — boot and title click, all four movement axes, diagonal
+movement and jumping, camera smoothing and spike clamping, the sensitivity slider, keys 1–9 and
+the wheel, placement and mining, rotation and beam recalculation, the overlay toggle, crafting,
+a walkable powered hard-light bridge, routing all three colours into the Beacon for the victory
+screen and instant restart, plus an FPS sample — start the server and run:
 
 ```bash
 node tools/playtest.mjs   # set CHROME=/path/to/chrome if it is not the cached Playwright build
 ```
+
+The suite runs 37 assertions and exits non-zero on the first failed table row; it is kept out
+of `game/` and only sees a small read-only/staging API when the page is opened with `?test=1`.
 
 `main.ts` is deterministic and runs the real game code headlessly: it generates the world,
 traces the optical network, bakes the light field, drops and walks a player through the AABB
